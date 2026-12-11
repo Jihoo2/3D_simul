@@ -1,0 +1,11 @@
+third_party/
+data/
+outputs/
+blender/
+*.pkl
+*.npz
+*.ckpt
+*.pth
+*.pt
+*.mp4
+__pycache__/
