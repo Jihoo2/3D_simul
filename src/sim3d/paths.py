@@ -1,0 +1,24 @@
+import os
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+GVHMR_DIR = Path(os.getenv("GVHMR_DIR", ROOT / "third_party" / "GVHMR"))
+VIDEO_DIR = ROOT / "data" / "videos"
+OUTPUT_DIR = ROOT / "outputs"
+BLENDER_DIR = ROOT / "blender"
+
+
+def video_path(clip_id):
+    return VIDEO_DIR / f"{clip_id}.mp4"
+
+
+def gvhmr_result_path(clip_id):
+    return GVHMR_DIR / "outputs" / "demo" / clip_id / "hmr4d_results.pt"
+
+
+def clip_dir(clip_id):
+    return OUTPUT_DIR / clip_id
+
+
+def motion_path(clip_id):
+    return clip_dir(clip_id) / "smpl_rot.npz"
