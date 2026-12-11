@@ -2,6 +2,7 @@ import sys
 
 import cv2
 import numpy as np
+import smplx
 import torch
 from scipy.spatial.transform import Rotation
 
@@ -30,13 +31,41 @@ def aa_to_quat(rotvec):
     return wxyz.reshape(*shape, 4)
 
 
+def load_body_model(batch_size):
+    model_dir = paths.GVHMR_DIR / "inputs" / "checkpoints" / "body_models"
+    return smplx.create(str(model_dir), model_type="smplx", gender="neutral",
+                        use_pca=False, num_betas=10, batch_size=batch_size)
+
+
+@torch.no_grad()
+def run_body_model(params):
+    model = load_body_model(params["transl"].shape[0])
+    return model(**{k: v.float() for k, v in params.items()})
+
+
+@torch.no_grad()
+def rest_joints(params):
+    model = load_body_model(1)
+    return model(betas=params["betas"][:1].float()).joints[0, :22].numpy()
+
+
+def joints_above_floor(out):
+    joints = out.joints[:, :22].numpy().copy()
+    joints[..., 1] -= out.vertices[0, :, 1].min().item()
+    return joints
+
+
 def build_motion(params, fps):
     body = split_body_pose(params["body_pose"].numpy())
+    joints = joints_above_floor(run_body_model(params))
     return {
         "root_quat": aa_to_quat(params["global_orient"].numpy()),
         "joint_quat": aa_to_quat(body),
         "transl": params["transl"].numpy(),
         "fps": np.float32(fps),
+        "joints": joints,
+        "rest_joints": rest_joints(params),
+        "pelvis_height": np.float32(joints[0, 0, 1]),
     }
 
 
