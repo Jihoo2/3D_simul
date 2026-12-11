@@ -22,3 +22,15 @@ def clip_dir(clip_id):
 
 def motion_path(clip_id):
     return clip_dir(clip_id) / "smpl_rot.npz"
+
+
+def vitpose_path(clip_id):
+    return GVHMR_DIR / "outputs" / "demo" / clip_id / "preprocess" / "vitpose.pt"
+
+
+def character_frames_dir(clip_id):
+    return clip_dir(clip_id) / "character_frames"
+
+
+def compare_video_path(clip_id):
+    return clip_dir(clip_id) / "compare.mp4"

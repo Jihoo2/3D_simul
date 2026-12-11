@@ -20,6 +20,13 @@ def read_fps(video_path):
     return fps
 
 
+def read_size(video_path):
+    cap = cv2.VideoCapture(str(video_path))
+    size = (int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)))
+    cap.release()
+    return size
+
+
 def split_body_pose(body_pose):
     return body_pose.reshape(-1, 21, 3)
 
@@ -55,7 +62,7 @@ def joints_above_floor(out):
     return joints
 
 
-def build_motion(params, fps):
+def build_motion(params, fps, size):
     body = split_body_pose(params["body_pose"].numpy())
     joints = joints_above_floor(run_body_model(params))
     return {
@@ -63,6 +70,7 @@ def build_motion(params, fps):
         "joint_quat": aa_to_quat(body),
         "transl": params["transl"].numpy(),
         "fps": np.float32(fps),
+        "video_size": np.array(size, dtype=np.int32),
         "joints": joints,
         "rest_joints": rest_joints(params),
         "pelvis_height": np.float32(joints[0, 0, 1]),
@@ -76,9 +84,9 @@ def save_npz(motion, out_path):
 
 def convert(clip_id):
     params = load_results(paths.gvhmr_result_path(clip_id))
-    fps = read_fps(paths.video_path(clip_id))
+    video = paths.video_path(clip_id)
     out_path = paths.motion_path(clip_id)
-    save_npz(build_motion(params, fps), out_path)
+    save_npz(build_motion(params, read_fps(video), read_size(video)), out_path)
     return out_path
 
 
