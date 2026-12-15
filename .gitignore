@@ -8,4 +8,5 @@ blender/
 *.pth
 *.pt
 *.mp4
-__pycache__/
+__pycache__/*:Zone.Identifier
+*:Zone.Identifier

@@ -1,0 +1,34 @@
+import os
+import subprocess
+import sys
+
+from sim3d import paths
+
+BLENDER_EXE = os.getenv("BLENDER_EXE", "/mnt/c/Program Files/Blender Foundation/Blender 5.2/blender.exe")
+
+
+def windows_path(path):
+    out = subprocess.run(["wslpath", "-w", str(path)], capture_output=True, text=True, check=True)
+    return out.stdout.strip()
+
+
+def script_args(names):
+    args = []
+    for name in names:
+        args += ["-P", windows_path(paths.BLENDER_SCRIPT_DIR / name)]
+    return args
+
+
+def run_blender(names, clip_id):
+    cmd = [BLENDER_EXE, "-b", windows_path(paths.CHARACTER_BLEND), "--python-exit-code", "1",
+           *script_args(names), "--", clip_id]
+    subprocess.run(cmd, check=True)
+
+
+def retarget_and_render(clip_id):
+    run_blender(["retarget.py", "render.py"], clip_id)
+    return paths.character_frames_dir(clip_id)
+
+
+if __name__ == "__main__":
+    print(retarget_and_render(sys.argv[1]))

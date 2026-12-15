@@ -6,6 +6,8 @@ GVHMR_DIR = Path(os.getenv("GVHMR_DIR", ROOT / "third_party" / "GVHMR"))
 VIDEO_DIR = ROOT / "data" / "videos"
 OUTPUT_DIR = ROOT / "outputs"
 BLENDER_DIR = ROOT / "blender"
+BLENDER_SCRIPT_DIR = ROOT / "src" / "sim3d" / "blender"
+CHARACTER_BLEND = BLENDER_DIR / "character_mpfb.blend"
 
 
 def video_path(clip_id):
