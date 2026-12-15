@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>3D_simul 촬영기</title>
+<style>
+:root{--bg:#0b0d10;--ink:#f2f4f7;--dim:#9aa3ad;--acc:#ff3b5c;--go:#2fd27a;--hold:#ffc53d;--field:#15181c;--line:#30353c}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Apple SD Gothic Neo","Noto Sans KR",sans-serif;overflow:hidden}
+button,select,input{font:inherit;color:inherit}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+#stage{position:fixed;inset:0;background:#000}
+#cam,#review{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
+#review{display:none}
+#guide{position:absolute;inset:0;pointer-events:none}
+#guide .box{position:absolute;inset:8% 10%;border:2px dashed rgba(255,255,255,.45);border-radius:6px}
+#guide .floor{position:absolute;left:10%;right:10%;bottom:14%;border-top:2px solid rgba(47,210,122,.7)}
+#rotate{position:absolute;inset:0;display:none;place-items:center;text-align:center;background:rgba(0,0,0,.8);padding:24px;font-size:20px}
+#big{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;text-align:center}
+#big b{display:block;font-size:min(30vw,190px);line-height:1;font-weight:800;text-shadow:0 4px 24px rgba(0,0,0,.6)}
+#big span{display:block;font-size:22px;font-weight:700;margin-top:8px;text-shadow:0 2px 12px rgba(0,0,0,.8)}
+#rec{position:absolute;top:calc(12px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);display:none;gap:8px;align-items:center;background:rgba(0,0,0,.55);padding:6px 14px;border-radius:99px;font-weight:700}
+#rec i{width:12px;height:12px;border-radius:50%;background:var(--acc);animation:blink 1s infinite}
+@keyframes blink{50%{opacity:.25}}
+</style>
+<div id="stage">
+  <video id="cam" playsinline muted autoplay></video>
+  <video id="review" playsinline controls></video>
+  <div id="guide"><div class="box"></div><div class="floor"></div></div>
+  <div id="big"></div>
+  <div id="rec"><i></i><span id="clock">0.0초</span></div>
+  <div id="rotate"><div>휴대폰을 <b>가로</b>로 돌려 주세요</div></div>
+</div>
+
+<style>
+#panel{position:fixed;left:0;right:0;bottom:0;padding:12px 12px calc(12px + env(safe-area-inset-bottom));background:linear-gradient(transparent,rgba(0,0,0,.88) 28%);display:grid;gap:8px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+label{display:flex;gap:6px;align-items:center;font-size:14px;color:var(--dim)}
+select,input{min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--field);padding:0 10px;font-size:16px;color:var(--ink)}
+#device{flex:1 1 220px}
+#wait{width:72px}
+.btn{min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--field);cursor:pointer;display:inline-flex;align-items:center;text-decoration:none}
+.btn:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--hold);outline-offset:2px}
+#go{background:var(--acc);border-color:var(--acc);font-weight:800;min-width:112px;justify-content:center}
+#go.stop{background:#fff;color:#000;border-color:#fff}
+#save{background:var(--go);border-color:var(--go);color:#00210f;font-weight:800}
+#save,#again{display:none}
+#note{font-size:13px;color:var(--dim)}
+</style>
+<div id="panel">
+  <div class="row">
+    <select id="device" aria-label="카메라"></select>
+    <label>대기 <input id="wait" type="number" min="0" max="30" value="5">초</label>
+  </div>
+  <div class="row">
+    <button class="btn" id="go" type="button">촬영 시작</button>
+    <a class="btn" id="save" href="#" download>저장</a>
+    <button class="btn" id="again" type="button">다시 찍기</button>
+    <span id="note"></span>
+  </div>
+</div>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const cam = $("cam"), review = $("review"), big = $("big");
+const state = { stream: null, rec: null, chunks: [], busy: false, timers: [] };
+
+function stamp() {
+  const d = new Date(), p = n => String(n).padStart(2, "0");
+  return `rec_${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+}
+
+async function openCamera(deviceId) {
+  if (state.stream) state.stream.getTracks().forEach(t => t.stop());
+  const video = { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } };
+  if (deviceId) video.deviceId = { exact: deviceId }; else video.facingMode = "environment";
+  try {
+    state.stream = await navigator.mediaDevices.getUserMedia({ audio: false, video });
+    cam.srcObject = state.stream;
+    const s = state.stream.getVideoTracks()[0].getSettings();
+    $("note").textContent = `${s.width}×${s.height} · ${Math.round(s.frameRate || 30)}fps`;
+    await listCameras(s.deviceId);
+  } catch (e) {
+    $("note").textContent = "카메라를 열 수 없어요 (" + e.name + "). https 주소인지, 권한을 허용했는지 확인하세요.";
+  }
+}
+
+async function listCameras(current) {
+  const cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "videoinput");
+  $("device").innerHTML = cams.map((d, i) => `<option value="${d.deviceId}">${(d.label || "카메라 " + (i + 1)).replace(/</g, "&lt;")}</option>`).join("");
+  if (current) $("device").value = current;
+}
+
+function pickType() {
+  const types = ["video/mp4;codecs=avc1", "video/mp4", "video/webm;codecs=vp9", "video/webm"];
+  return types.find(t => window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || "";
+}
+
+function beep(freq, ms) {
+  try {
+    state.audio = state.audio || new AudioContext();
+    const o = state.audio.createOscillator(), g = state.audio.createGain();
+    o.frequency.value = freq; o.connect(g); g.connect(state.audio.destination);
+    g.gain.value = 0.15; o.start(); o.stop(state.audio.currentTime + ms / 1000);
+  } catch {}
+}
+
+function say(num, text, color) {
+  big.innerHTML = num === "" ? "" : `<div><b style="color:${color}">${num}</b><span>${text}</span></div>`;
+}
+
+function later(fn, ms) { state.timers.push(setTimeout(fn, ms)); }
+function clearTimers() { state.timers.forEach(clearTimeout); state.timers = []; }
+
+function countdown(sec, done) {
+  for (let i = 0; i < sec; i++) later(() => { say(sec - i, "준비", "#fff"); beep(660, 120); }, i * 1000);
+  later(done, sec * 1000);
+}
+
+function startRecording() {
+  const type = pickType();
+  state.chunks = [];
+  state.rec = new MediaRecorder(state.stream, { mimeType: type || undefined, videoBitsPerSecond: 12_000_000 });
+  state.rec.ondataavailable = e => e.data.size && state.chunks.push(e.data);
+  state.rec.onstop = finish;
+  state.rec.start(250);
+  state.t0 = performance.now();
+  $("rec").style.display = "flex";
+  state.clock = setInterval(() => $("clock").textContent = ((performance.now() - state.t0) / 1000).toFixed(1) + "초", 100);
+}
+
+function begin() {
+  if (!state.stream || state.busy) return;
+  state.busy = true;
+  hideReview();
+  $("go").textContent = "중지"; $("go").classList.add("stop");
+  countdown(Math.max(0, +$("wait").value || 0), () => { say("", "", ""); beep(1040, 300); startRecording(); });
+}
+
+function stopRecording() {
+  clearTimers();
+  if (state.rec && state.rec.state !== "inactive") state.rec.stop(); else { say("", "", ""); reset(); }
+}
+
+function finish() {
+  clearInterval(state.clock);
+  $("rec").style.display = "none";
+  say("", "", "");
+  const type = state.rec.mimeType || "video/webm";
+  const url = URL.createObjectURL(new Blob(state.chunks, { type }));
+  const name = `${stamp()}.${type.includes("mp4") ? "mp4" : "webm"}`;
+  $("save").href = url; $("save").download = name; $("save").textContent = "저장: " + name;
+  review.src = url; review.style.display = "block";
+  $("save").style.display = $("again").style.display = "inline-flex";
+  reset();
+}
+
+function reset() {
+  state.busy = false;
+  $("go").textContent = "촬영 시작"; $("go").classList.remove("stop");
+}
+
+function hideReview() {
+  review.pause(); review.style.display = "none";
+  $("save").style.display = $("again").style.display = "none";
+}
+
+function saved() {
+  later(hideReview, 400);
+}
+
+function checkRotate() {
+  const phone = matchMedia("(pointer:coarse)").matches;
+  $("rotate").style.display = phone && innerHeight > innerWidth ? "grid" : "none";
+}
+
+$("go").onclick = () => state.busy ? stopRecording() : begin();
+$("device").onchange = () => openCamera($("device").value);
+$("save").onclick = saved;
+$("again").onclick = hideReview;
+addEventListener("resize", checkRotate);
+
+checkRotate();
+openCamera();
+}
+</script>
+</body>
+</html>
