@@ -7,6 +7,7 @@ import torch
 from scipy.spatial.transform import Rotation
 
 from sim3d import paths
+from sim3d.smooth import smooth_params
 
 
 def load_results(pt_path):
@@ -77,6 +78,12 @@ def build_motion(params, fps, size):
     }
 
 
+def smoothed(params, fps):
+    keys = ("global_orient", "body_pose", "transl")
+    out = smooth_params({k: params[k].numpy() for k in keys}, fps)
+    return {**params, **{k: torch.from_numpy(out[k]).float() for k in keys}}
+
+
 def save_npz(motion, out_path):
     out_path.parent.mkdir(parents=True, exist_ok=True)
     np.savez(out_path, **motion)
@@ -86,7 +93,8 @@ def convert(clip_id):
     params = load_results(paths.gvhmr_result_path(clip_id))
     video = paths.video_path(clip_id)
     out_path = paths.motion_path(clip_id)
-    save_npz(build_motion(params, read_fps(video), read_size(video)), out_path)
+    fps = read_fps(video)
+    save_npz(build_motion(smoothed(params, fps), fps, read_size(video)), out_path)
     return out_path
 
 
