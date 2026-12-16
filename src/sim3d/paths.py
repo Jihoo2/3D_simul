@@ -4,6 +4,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 GVHMR_DIR = Path(os.getenv("GVHMR_DIR", ROOT / "third_party" / "GVHMR"))
 VIDEO_DIR = ROOT / "data" / "videos"
+DATASET_DIR = ROOT / "data" / "datasets"
+META_DIR = ROOT / "data" / "meta"
 OUTPUT_DIR = ROOT / "outputs"
 BLENDER_DIR = ROOT / "blender"
 BLENDER_SCRIPT_DIR = ROOT / "src" / "sim3d" / "blender"

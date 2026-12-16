@@ -1,7 +1,7 @@
 third_party/
 data/
 outputs/
-blender/
+/blender/
 *.pkl
 *.npz
 *.ckpt
@@ -10,3 +10,4 @@ blender/
 *.mp4
 __pycache__/*:Zone.Identifier
 *:Zone.Identifier
+__pycache__/
