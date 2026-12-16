@@ -25,10 +25,15 @@ def run_blender(names, clip_id):
     subprocess.run(cmd, check=True)
 
 
-def retarget_and_render(clip_id):
-    run_blender(["retarget.py", "render.py"], clip_id)
+def retarget_and_export(clip_id):
+    run_blender(["retarget.py", "export_joints.py"], clip_id)
+    return paths.char_joints_path(clip_id)
+
+
+def render_with_camera(clip_id):
+    run_blender(["retarget.py", "apply_camera.py", "render.py"], clip_id)
     return paths.character_frames_dir(clip_id)
 
 
 if __name__ == "__main__":
-    print(retarget_and_render(sys.argv[1]))
+    print(render_with_camera(sys.argv[1]))

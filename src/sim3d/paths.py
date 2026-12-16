@@ -38,3 +38,11 @@ def character_frames_dir(clip_id):
 
 def compare_video_path(clip_id):
     return clip_dir(clip_id) / "compare.mp4"
+
+
+def char_joints_path(clip_id):
+    return clip_dir(clip_id) / "char_joints.npz"
+
+
+def camera_path(clip_id):
+    return clip_dir(clip_id) / "camera.json"
