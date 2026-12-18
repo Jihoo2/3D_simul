@@ -43,6 +43,12 @@ CONTACT_NEAR = 0.15
 CONTACT_FAR = 0.25
 LYING_FULL = 0.26
 LYING_NONE = 0.64
+LYING_ENTER = 0.70
+LYING_EXIT = 0.82
+BACK_NEAR = 0.45
+STRAIGHT_BEND = math.radians(35)
+TWIST_LIMIT = math.radians(80)
+LYING_RAMP = 7
 SHOULDER_BONE = "upperarm01.L"
 FLAT_BONES = ("spine05", "spine04", "spine03", "spine02", "spine01",
               "neck01", "neck02", "neck03", "head", "clavicle.L", "clavicle.R")
@@ -268,6 +274,11 @@ def back_tilt(rig, xyz):
     return math.atan2(rise, max(float(np.hypot(axis[0], axis[1])), 1e-3))
 
 
+def back_height(rig, xyz):
+    t, lows = back_profile(xyz, np.array(bone_head(rig, ROOT_BONE)), torso_axis(rig))
+    return float(lows.max()) if len(lows) else 1.0
+
+
 def flat_axis(rig):
     axis = Vector(torso_axis(rig).tolist()).cross(Vector((0, 0, 1)))
     return axis.normalized() if axis.length > 1e-6 else None
@@ -284,6 +295,7 @@ def measure_frame(rig, basis, delta, rest, masks):
         "foot_low": {side: float(z[mask].min()) for side, mask in feet.items()},
         "upright": torso_upright(rig),
         "tilt": back_tilt(rig, xyz),
+        "back_high": back_height(rig, xyz),
         "flat_axis": flat_axis(rig),
         "legs": {side: leg_positions(rig, side) for side in LEGS},
     }
@@ -305,9 +317,20 @@ def contact_lift(m):
     return -(m["low"] + weight * gap)
 
 
-def flat_angle(m):
-    near_floor = contact_weight(max(m["body_low"], 0.0))
-    return m["tilt"] * lying_weight(m["upright"]) * near_floor
+def lying_states(measures):
+    on, states = False, []
+    for m in measures:
+        near_floor = m["back_high"] < BACK_NEAR
+        if not on and near_floor and m["upright"] < LYING_ENTER:
+            on = True
+        elif on and m["upright"] > LYING_EXIT:
+            on = False
+        states.append(1.0 if on else 0.0)
+    return list(smooth(states, LYING_RAMP))
+
+
+def flat_angle(m, lying):
+    return m["tilt"] * lying
 
 
 def flat_override(axis, angle):
@@ -317,8 +340,8 @@ def flat_override(axis, angle):
     return {name: q for name in FLAT_BONES}
 
 
-def flat_overrides(measures):
-    angles = smooth([flat_angle(m) for m in measures])
+def flat_overrides(measures, lyings):
+    angles = smooth([flat_angle(m, w) for m, w in zip(measures, lyings)])
     return [flat_override(m["flat_axis"], a) for m, a in zip(measures, angles)], angles
 
 
@@ -350,12 +373,80 @@ def leg_rotations(hip, knee, ankle, sink):
     return q_thigh, q_shin @ q_thigh
 
 
-def leg_overrides(m, lift):
+def raised_ankle(knee, shin, axis, angle):
+    return knee + Quaternion(axis, angle) @ shin
+
+
+def knee_extension(hip, knee, ankle, sink):
+    shin, thigh = ankle - knee, knee - hip
+    axis = shin.cross(thigh)
+    if axis.length < 1e-6:
+        return Quaternion()
+    axis.normalize()
+    lo, hi, goal = 0.0, shin.angle(thigh), ankle.z + sink
+    for _ in range(20):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if raised_ankle(knee, shin, axis, mid).z < goal else (lo, mid)
+    return Quaternion(axis, hi)
+
+
+def medial_score(knee, shin, axis, angle, other_hip):
+    foot = knee + Quaternion(axis, angle) @ shin
+    return (foot.xy - other_hip.xy).length
+
+
+def thigh_twist(hip, knee, ankle, sink, other_hip):
+    axis = (knee - hip).normalized()
+    shin = ankle - knee
+    par = axis * shin.dot(axis)
+    perp = shin - par
+    a, b = perp.z, axis.cross(perp).z
+    c = ankle.z + sink - knee.z - par.z
+    r = math.hypot(a, b)
+    if r < 1e-6 or abs(c) > r:
+        return None
+    base, spread = math.atan2(b, a), math.acos(c / r)
+    angle = min((base + spread, base - spread), key=lambda x: medial_score(knee, shin, axis, x, other_hip))
+    return Quaternion(axis, math.remainder(angle, math.tau))
+
+
+def knee_bend(hip, knee, ankle):
+    return (knee - hip).angle(ankle - knee)
+
+
+def hip_lift(hip, ankle, sink):
+    leg = ankle - hip
+    axis = leg.cross(Vector((0, 0, 1)))
+    if axis.length < 1e-6:
+        return Quaternion()
+    goal = min(max((ankle.z + sink - hip.z) / leg.length, -1.0), 1.0)
+    angle = math.asin(goal) - math.asin((ankle.z - hip.z) / leg.length)
+    return Quaternion(axis.normalized(), angle)
+
+
+def lying_fix(hip, knee, ankle, sink, other_hip):
+    if knee_bend(hip, knee, ankle) < STRAIGHT_BEND:
+        q = hip_lift(hip, ankle, sink)
+        return q, q
+    q = thigh_twist(hip, knee, ankle, sink, other_hip)
+    if q is not None and q.angle < TWIST_LIMIT:
+        return q, q
+    return Quaternion(), knee_extension(hip, knee, ankle, sink)
+
+
+def lying_leg_rotations(hip, knee, ankle, sink, lying, other_hip):
+    q_thigh, q_shin = leg_rotations(hip, knee, ankle, sink)
+    l_thigh, l_shin = lying_fix(hip, knee, ankle, sink, other_hip)
+    return q_thigh.slerp(l_thigh, lying), q_shin.slerp(l_shin, lying), Quaternion().slerp(l_shin, lying)
+
+
+def leg_overrides(m, lift, lying):
     overrides = {}
-    for side, (thigh, shin, _) in LEGS.items():
+    for side, (thigh, shin, foot) in LEGS.items():
         sink = foot_sink(m, side, lift)
         if sink > 0:
-            overrides[thigh], overrides[shin] = leg_rotations(*m["legs"][side], sink)
+            other_hip = m["legs"]["R" if side == "L" else "L"][0]
+            overrides[thigh], overrides[shin], overrides[foot] = lying_leg_rotations(*m["legs"][side], sink, lying, other_hip)
     return overrides
 
 
@@ -415,15 +506,17 @@ def main():
     ratio = (root_height(rig) - lowest_point(rig)) / float(motion["pelvis_height"])
     deltas = scale_deltas(root_deltas(motion["transl"]), ratio)
     measures = [measure_frame(rig, b, d, rest, masks) for b, d in zip(bases, deltas)]
-    flats, angles = flat_overrides(measures)
+    lyings = lying_states(measures)
+    flats, angles = flat_overrides(measures, lyings)
+    print(f"[retarget] 누운 상태 프레임 {sum(w > 0.5 for w in lyings)}개")
     print(f"[retarget] 누운 자세 등 펴기 최대 {math.degrees(max(map(abs, angles))):.1f}°")
     bases = [solve_frame(bones, w, ref, rest, corr, f) for w, f in zip(worlds, flats)]
     measures = [measure_frame(rig, b, d, rest, masks) for b, d in zip(bases, deltas)]
     lifts = smooth([contact_lift(m) for m in measures])
     print(f"[retarget] {clip_id} scale ratio = {ratio:.3f}, 최대 발 보정 = {max(0.0, max_sink(measures, lifts)) * 100:.1f}cm")
 
-    for frame, (world, delta, lift, m, flat) in enumerate(zip(worlds, deltas, lifts, measures, flats), start=1):
-        basis = solve_frame(bones, world, ref, rest, corr, {**flat, **leg_overrides(m, lift)})
+    for frame, (world, delta, lift, m, flat, lying) in enumerate(zip(worlds, deltas, lifts, measures, flats, lyings), start=1):
+        basis = solve_frame(bones, world, ref, rest, corr, {**flat, **leg_overrides(m, lift, lying)})
         apply_frame(rig, basis, delta + Vector((0, 0, lift)), rest)
         key_frame(rig, frame)
     setup_scene(motion["fps"], len(worlds))
