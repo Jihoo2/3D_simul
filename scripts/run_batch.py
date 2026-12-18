@@ -28,6 +28,12 @@ def run_clip(clip_id, kind, render):
     return quality.save_quality(quality.clip_quality(clip_id, kind))
 
 
+def rescore(clips):
+    for clip_id, kind in clips:
+        if paths.retarget_stats_path(clip_id).exists():
+            quality.save_quality(quality.clip_quality(clip_id, kind))
+
+
 def collect_rows():
     return [json.loads(p.read_text()) for p in sorted(paths.OUTPUT_DIR.glob("*/quality.json"))]
 
@@ -44,14 +50,20 @@ def write_table(rows):
 
 def summarize(rows, failed):
     flagged = [r for r in rows if r["flags"]]
-    print(f"\n[batch] 완료 {len(rows)}개 / 실패 {len(failed)}개 / 표시된 클립 {len(flagged)}개")
+    print(f"\n[batch] 완료 {len(rows)}개 / 실패 {len(failed)}개 / 사용 {len(rows) - len(flagged)}개 / 제외 {len(flagged)}개")
     for r in flagged:
-        print(f"[batch]   {r['clip_id']}: {r['flags']} (발 {r['foot_fix_cm']}cm, 카메라 {r['cam_inlier']:.0%})")
+        print(f"[batch]   {r['clip_id']}: {r['flags']} (튐 {r['limb_jump_cm']}cm, 몸 {r['body_visible']:.0%}, 다리 {r['leg_visible']:.0%})")
     for clip_id, err in failed:
         print(f"[batch]   실패 {clip_id}: {err}")
 
 
-def main(render, limit):
+def main(render, limit, only_rescore):
+    if only_rescore:
+        rescore(selected_clips())
+        rows = collect_rows()
+        print(f"[batch] 품질표: {write_table(rows)}")
+        summarize(rows, [])
+        return
     todo = [c for c in selected_clips() if not is_done(c[0])][:limit]
     failed, start = [], time.time()
     print(f"[batch] 대상 {len(todo)}개 (렌더 {'함' if render else '안 함'})")
@@ -72,5 +84,6 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--render", action="store_true", help="비교 영상까지 만들기 (클립당 약 1.5분 추가)")
     ap.add_argument("--limit", type=int, default=None, help="앞에서부터 N개만 실행")
+    ap.add_argument("--rescore", action="store_true", help="다시 실행하지 않고 저장된 결과로 품질만 다시 매기기")
     args = ap.parse_args()
-    main(args.render, args.limit)
+    main(args.render, args.limit, args.rescore)

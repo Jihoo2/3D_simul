@@ -22,6 +22,7 @@ BONE_JOINT = {
     "upperleg01.L": 1, "upperleg01.R": 2,
     "lowerleg01.L": 4, "lowerleg01.R": 5,
     "foot.L": 7, "foot.R": 8,
+    "toe1-1.L": 10, "toe1-1.R": 11,
     "clavicle.L": 13, "clavicle.R": 14,
     "upperarm01.L": 16, "upperarm01.R": 17,
     "lowerarm01.L": 18, "lowerarm01.R": 19,
@@ -39,6 +40,10 @@ LEGS = {
     "L": ("upperleg01.L", "lowerleg01.L", "foot.L"),
     "R": ("upperleg01.R", "lowerleg01.R", "foot.R"),
 }
+TOES = {"L": "toe1-1.L", "R": "toe1-1.R"}
+FINGER_CURL = {"1": 25, "2": 30, "3": 20}
+THUMB_CURL = 10
+HAND_SIDES = ("L", "R")
 ANKLE_MARGIN = 0.03
 CONTACT_NEAR = 0.15
 CONTACT_FAR = 0.25
@@ -153,6 +158,47 @@ def torso_correction(rig, rest_joints):
 
 def with_torso(corr, fix):
     return {**corr, **{name: fix for name in TORSO_FIX_BONES}}
+
+
+def with_toes(corr):
+    return {**corr, **{toe: corr[LEGS[side][2]] for side, toe in TOES.items()}}
+
+
+# 손가락: 데이터가 없으므로 살짝 오므린 편한 손 모양으로 고정
+def head_of(rig, name):
+    return rig.pose.bones[name].head
+
+
+def palm_axis(rig, side):
+    lateral = (head_of(rig, f"finger5-1.{side}") - head_of(rig, f"finger2-1.{side}")).normalized()
+    along = (head_of(rig, f"finger3-3.{side}") - head_of(rig, f"finger3-1.{side}")).normalized()
+    normal = along.cross(lateral)
+    thumb = head_of(rig, f"finger1-3.{side}") - head_of(rig, f"finger2-1.{side}")
+    if normal.dot(thumb) < 0:
+        normal = -normal
+    return along.cross(normal).normalized()
+
+
+def curl_angle(name):
+    finger, joint = name.split(".")[0].replace("finger", "").split("-")
+    return THUMB_CURL if finger == "1" else FINGER_CURL[joint]
+
+
+def curled_basis(pb, axis):
+    world = pb.matrix.to_quaternion()
+    basis = pb.matrix_basis.to_quaternion()
+    local_axis = (basis @ world.inverted()) @ axis
+    return Quaternion(local_axis, math.radians(curl_angle(pb.name))) @ basis
+
+
+def relaxed_hands(rig, ref):
+    out = dict(ref)
+    for side in HAND_SIDES:
+        axis = palm_axis(rig, side)
+        for pb in rig.pose.bones:
+            if pb.name.startswith("finger") and pb.name.endswith(f".{side}"):
+                out[pb.name] = (ref[pb.name][0], curled_basis(pb, axis).to_matrix().to_4x4())
+    return out
 
 
 def ordered_bones(rig):
@@ -383,43 +429,6 @@ def leg_rotations(hip, knee, ankle, sink):
     return q_thigh, q_shin @ q_thigh
 
 
-def raised_ankle(knee, shin, axis, angle):
-    return knee + Quaternion(axis, angle) @ shin
-
-
-def knee_extension(hip, knee, ankle, sink):
-    shin, thigh = ankle - knee, knee - hip
-    axis = shin.cross(thigh)
-    if axis.length < 1e-6:
-        return Quaternion()
-    axis.normalize()
-    lo, hi, goal = 0.0, shin.angle(thigh), ankle.z + sink
-    for _ in range(20):
-        mid = (lo + hi) / 2
-        lo, hi = (mid, hi) if raised_ankle(knee, shin, axis, mid).z < goal else (lo, mid)
-    return Quaternion(axis, hi)
-
-
-def medial_score(knee, shin, axis, angle, other_hip):
-    foot = knee + Quaternion(axis, angle) @ shin
-    return (foot.xy - other_hip.xy).length
-
-
-def thigh_twist(hip, knee, ankle, sink, other_hip):
-    axis = (knee - hip).normalized()
-    shin = ankle - knee
-    par = axis * shin.dot(axis)
-    perp = shin - par
-    a, b = perp.z, axis.cross(perp).z
-    c = ankle.z + sink - knee.z - par.z
-    r = math.hypot(a, b)
-    if r < 1e-6 or abs(c) > r:
-        return None
-    base, spread = math.atan2(b, a), math.acos(c / r)
-    angle = min((base + spread, base - spread), key=lambda x: medial_score(knee, shin, axis, x, other_hip))
-    return Quaternion(axis, math.remainder(angle, math.tau))
-
-
 def knee_bend(hip, knee, ankle):
     return (knee - hip).angle(ankle - knee)
 
@@ -434,30 +443,102 @@ def hip_lift(hip, ankle, sink):
     return Quaternion(axis.normalized(), angle)
 
 
-def lying_fix(hip, knee, ankle, sink, other_hip):
-    if knee_bend(hip, knee, ankle) < STRAIGHT_BEND:
-        q = hip_lift(hip, ankle, sink)
-        return q, q
-    q = thigh_twist(hip, knee, ankle, sink, other_hip)
-    if q is not None and q.angle < TWIST_LIMIT:
-        return q, q
-    return Quaternion(), knee_extension(hip, knee, ankle, sink)
+def twist_candidates(hip, knee, ankle, goal):
+    axis = (knee - hip).normalized()
+    shin = ankle - knee
+    par = axis * shin.dot(axis)
+    perp = shin - par
+    a, b = perp.z, axis.cross(perp).z
+    c = goal - knee.z - par.z
+    r = math.hypot(a, b)
+    if r < 1e-6:
+        return axis, [0.0]
+    base = math.atan2(b, a)
+    if c >= r:
+        return axis, [base]
+    spread = math.acos(max(c / r, -1.0))
+    return axis, [base + spread, base - spread]
 
 
-def lying_leg_rotations(hip, knee, ankle, sink, lying, other_hip):
-    q_thigh, q_shin = leg_rotations(hip, knee, ankle, sink)
-    l_thigh, l_shin = lying_fix(hip, knee, ankle, sink, other_hip)
-    return q_thigh.slerp(l_thigh, lying), q_shin.slerp(l_shin, lying), Quaternion().slerp(l_shin, lying)
+def pick_twist(angles, prev):
+    angles = [math.remainder(x, math.tau) for x in angles]
+    ref = 0.0 if prev is None else prev
+    best = min(angles, key=lambda x: abs(math.remainder(x - ref, math.tau)))
+    return min(max(best, -TWIST_LIMIT), TWIST_LIMIT)
 
 
-def leg_overrides(m, lift, lying):
-    overrides = {}
-    for side, (thigh, shin, foot) in LEGS.items():
-        sink = foot_sink(m, side, lift)
-        if sink > 0:
-            other_hip = m["legs"]["R" if side == "L" else "L"][0]
-            overrides[thigh], overrides[shin], overrides[foot] = lying_leg_rotations(*m["legs"][side], sink, lying, other_hip)
-    return overrides
+def bent_fix(hip, knee, ankle, sink, prev):
+    goal = ankle.z + sink
+    axis, angles = twist_candidates(hip, knee, ankle, goal)
+    angle = pick_twist(angles, prev)
+    q_twist = Quaternion(axis, angle)
+    new_ankle = knee + q_twist @ (ankle - knee)
+    rest = goal - new_ankle.z
+    q_lift = hip_lift(hip, new_ankle, rest) if rest > 0 else Quaternion()
+    return q_lift @ q_twist, angle
+
+
+def lying_runs(lyings):
+    runs, start = [], None
+    for i, w in enumerate(lyings):
+        if w > 0.01 and start is None:
+            start = i
+        if w <= 0.01 and start is not None:
+            runs.append((start, i))
+            start = None
+    if start is not None:
+        runs.append((start, len(lyings)))
+    return runs
+
+
+def run_is_straight(measures, run, side):
+    bends = [knee_bend(*measures[i]["legs"][side]) for i in range(*run)]
+    return float(np.median(bends)) < STRAIGHT_BEND
+
+
+def segment_modes(measures, lyings):
+    modes = [{} for _ in measures]
+    for run in lying_runs(lyings):
+        for side in LEGS:
+            straight = run_is_straight(measures, run, side)
+            for i in range(*run):
+                modes[i][side] = straight
+    return modes
+
+
+def lying_rotation(m, side, sink, straight, prev):
+    hip, knee, ankle = m["legs"][side]
+    if straight:
+        return hip_lift(hip, ankle, sink), None
+    return bent_fix(hip, knee, ankle, sink, prev)
+
+
+def side_overrides(m, side, sink, lying, straight, prev):
+    thigh, shin, foot = LEGS[side]
+    q_thigh, q_shin = leg_rotations(*m["legs"][side], sink)
+    if lying <= 0.01:
+        return {thigh: q_thigh, shin: q_shin}, None
+    q_lie, angle = lying_rotation(m, side, sink, straight, prev)
+    q_foot = Quaternion().slerp(q_lie, lying)
+    return {thigh: q_thigh.slerp(q_lie, lying), shin: q_shin.slerp(q_lie, lying),
+            foot: q_foot, TOES[side]: q_foot}, angle
+
+
+def leg_override_track(measures, lifts, lyings):
+    modes = segment_modes(measures, lyings)
+    prev = {side: None for side in LEGS}
+    track = []
+    for m, lift, lying, mode in zip(measures, lifts, lyings, modes):
+        frame = {}
+        for side in LEGS:
+            sink = foot_sink(m, side, lift)
+            if sink <= 0:
+                prev[side] = None
+                continue
+            rot, prev[side] = side_overrides(m, side, sink, lying, mode.get(side, False), prev[side])
+            frame.update(rot)
+        track.append(frame)
+    return track
 
 
 def max_sink(measures, lifts):
@@ -507,7 +588,8 @@ def main():
     rest = rest_rotations(rig)
     bones = ordered_bones(rig)
     worlds = [world_rotations(r, j) for r, j in zip(motion["root_quat"], motion["joint_quat"])]
-    corr = with_torso(rest_corrections(ref, motion["rest_joints"]), torso_fix)
+    corr = with_toes(with_torso(rest_corrections(ref, motion["rest_joints"]), torso_fix))
+    ref = relaxed_hands(rig, ref)
     bases = [solve_frame(bones, world, ref, rest, corr) for world in worlds]
 
     new_action(rig, clip_id)
@@ -528,8 +610,9 @@ def main():
     print(f"[retarget] {clip_id} scale ratio = {ratio:.3f}, 최대 발 보정 = {foot_fix:.1f}cm")
     save_stats(clip_id, {"scale_ratio": ratio, "foot_fix_cm": foot_fix, "flat_deg": flat_deg, "frames": len(worlds)})
 
-    for frame, (world, delta, lift, m, flat, lying) in enumerate(zip(worlds, deltas, lifts, measures, flats, lyings), start=1):
-        basis = solve_frame(bones, world, ref, rest, corr, {**flat, **leg_overrides(m, lift, lying)})
+    legs = leg_override_track(measures, lifts, lyings)
+    for frame, (world, delta, lift, flat, leg) in enumerate(zip(worlds, deltas, lifts, flats, legs), start=1):
+        basis = solve_frame(bones, world, ref, rest, corr, {**flat, **leg})
         apply_frame(rig, basis, delta + Vector((0, 0, lift)), rest)
         key_frame(rig, frame)
     setup_scene(motion["fps"], len(worlds))
