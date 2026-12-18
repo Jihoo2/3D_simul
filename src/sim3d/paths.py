@@ -46,3 +46,14 @@ def char_joints_path(clip_id):
 
 def camera_path(clip_id):
     return clip_dir(clip_id) / "camera.json"
+
+
+def retarget_stats_path(clip_id):
+    return clip_dir(clip_id) / "retarget_stats.json"
+
+
+def quality_path(clip_id):
+    return clip_dir(clip_id) / "quality.json"
+
+
+QUALITY_TABLE = META_DIR / "quality.csv"

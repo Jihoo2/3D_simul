@@ -1,3 +1,4 @@
+import json
 import math
 import sys
 from pathlib import Path
@@ -46,6 +47,7 @@ LYING_NONE = 0.64
 LYING_ENTER = 0.70
 LYING_EXIT = 0.82
 BACK_NEAR = 0.45
+SEAT_TOP = 0.15
 STRAIGHT_BEND = math.radians(35)
 TWIST_LIMIT = math.radians(80)
 LYING_RAMP = 7
@@ -62,6 +64,11 @@ Y_UP_TO_Z_UP = Quaternion((1, 0, 0), np.pi / 2)
 
 
 # 1. 불러오기
+def save_stats(clip_id, stats):
+    out = project_root() / "outputs" / clip_id / "retarget_stats.json"
+    out.write_text(json.dumps(stats, indent=1))
+
+
 def project_root():
     return Path(bpy.data.filepath).parents[1]
 
@@ -220,10 +227,12 @@ def leg_masks(rig):
     knee_z = rig.pose.bones[LEGS["L"][1]].head.z
     ankle_z = rig.pose.bones[LEGS["L"][2]].head.z
     shoulder_x = abs(rig.pose.bones[SHOULDER_BONE].head.x)
+    hip_z = rig.pose.bones[LEGS["L"][0]].head.z
     body = (co[:, 2] > knee_z) & (np.abs(co[:, 0]) < shoulder_x)
+    seat = body & (co[:, 2] < hip_z + SEAT_TOP)
     feet_zone = co[:, 2] < ankle_z + ANKLE_MARGIN
     feet = {"L": feet_zone & (co[:, 0] > 0), "R": feet_zone & (co[:, 0] < 0)}
-    return body, feet
+    return body, seat, feet
 
 
 def root_height(rig):
@@ -288,10 +297,11 @@ def measure_frame(rig, basis, delta, rest, masks):
     apply_frame(rig, basis, delta, rest)
     xyz = vertex_xyz(rig)
     z = xyz[:, 2]
-    body, feet = masks
+    body, seat, feet = masks
     return {
         "low": float(z.min()),
         "body_low": float(z[body].min()),
+        "seat_low": float(z[seat].min()),
         "foot_low": {side: float(z[mask].min()) for side, mask in feet.items()},
         "upright": torso_upright(rig),
         "tilt": back_tilt(rig, xyz),
@@ -311,10 +321,10 @@ def lying_weight(upright):
     return 1.0 - min(max(t, 0.0), 1.0)
 
 
-def contact_lift(m):
-    gap = m["body_low"] - m["low"]
-    weight = max(contact_weight(gap), lying_weight(m["upright"]))
-    return -(m["low"] + weight * gap)
+def contact_lift(m, lying):
+    seat_gap = m["seat_low"] - m["low"]
+    sit = -(m["low"] + contact_weight(seat_gap) * seat_gap)
+    return (1 - lying) * sit + lying * -m["body_low"]
 
 
 def lying_states(measures):
@@ -512,8 +522,11 @@ def main():
     print(f"[retarget] 누운 자세 등 펴기 최대 {math.degrees(max(map(abs, angles))):.1f}°")
     bases = [solve_frame(bones, w, ref, rest, corr, f) for w, f in zip(worlds, flats)]
     measures = [measure_frame(rig, b, d, rest, masks) for b, d in zip(bases, deltas)]
-    lifts = smooth([contact_lift(m) for m in measures])
-    print(f"[retarget] {clip_id} scale ratio = {ratio:.3f}, 최대 발 보정 = {max(0.0, max_sink(measures, lifts)) * 100:.1f}cm")
+    lifts = smooth([contact_lift(m, w) for m, w in zip(measures, lyings)])
+    foot_fix = max(0.0, max_sink(measures, lifts)) * 100
+    flat_deg = math.degrees(max(map(abs, angles)))
+    print(f"[retarget] {clip_id} scale ratio = {ratio:.3f}, 최대 발 보정 = {foot_fix:.1f}cm")
+    save_stats(clip_id, {"scale_ratio": ratio, "foot_fix_cm": foot_fix, "flat_deg": flat_deg, "frames": len(worlds)})
 
     for frame, (world, delta, lift, m, flat, lying) in enumerate(zip(worlds, deltas, lifts, measures, flats, lyings), start=1):
         basis = solve_frame(bones, world, ref, rest, corr, {**flat, **leg_overrides(m, lift, lying)})
