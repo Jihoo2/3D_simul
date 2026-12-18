@@ -42,8 +42,13 @@ ANKLE_MARGIN = 0.03
 CONTACT_NEAR = 0.15
 CONTACT_FAR = 0.25
 LYING_FULL = 0.26
-LYING_NONE = 0.50
+LYING_NONE = 0.64
 SHOULDER_BONE = "upperarm01.L"
+FLAT_BONES = ("spine05", "spine04", "spine03", "spine02", "spine01",
+              "neck01", "neck02", "neck03", "head", "clavicle.L", "clavicle.R")
+TILT_BINS = 10
+TORSO_FIX_BONES = ()
+TORSO_RADIUS = 0.20
 NECK_BONE = "neck01"
 BONE_AXIS = Vector((0, 1, 0))
 
@@ -124,6 +129,17 @@ def rest_corrections(ref, rest_joints):
         for bone, spec in BONE_JOINT.items()
         if bone in CORRECTED_BONES
     }
+
+
+def torso_correction(rig, rest_joints):
+    bones = rig.pose.bones
+    ref_dir = (bones[NECK_BONE].head - bones[ROOT_BONE].head).normalized()
+    seg = rest_joints[12] - rest_joints[0]
+    return ref_dir.rotation_difference((Y_UP_TO_Z_UP @ Vector(seg.tolist())).normalized())
+
+
+def with_torso(corr, fix):
+    return {**corr, **{name: fix for name in TORSO_FIX_BONES}}
 
 
 def ordered_bones(rig):
@@ -222,15 +238,53 @@ def torso_upright(rig):
     return up.normalized().z
 
 
+def bone_head(rig, name):
+    return rig.matrix_world @ rig.pose.bones[name].head
+
+
+def torso_axis(rig):
+    return np.array(bone_head(rig, NECK_BONE) - bone_head(rig, ROOT_BONE))
+
+
+def back_profile(xyz, root, axis):
+    t = (xyz - root) @ axis / (axis @ axis)
+    dist = np.linalg.norm(xyz - (root + np.outer(np.clip(t, 0, 1), axis)), axis=1)
+    near = dist < TORSO_RADIUS
+    centers, lows = [], []
+    for i in range(TILT_BINS):
+        sel = near & (t >= i / TILT_BINS) & (t < (i + 1) / TILT_BINS)
+        if sel.any():
+            centers.append((i + 0.5) / TILT_BINS)
+            lows.append(xyz[sel, 2].min())
+    return np.array(centers), np.array(lows)
+
+
+def back_tilt(rig, xyz):
+    axis = torso_axis(rig)
+    t, lows = back_profile(xyz, np.array(bone_head(rig, ROOT_BONE)), axis)
+    if len(t) < 3:
+        return 0.0
+    rise = np.polyfit(t, lows, 1)[0]
+    return math.atan2(rise, max(float(np.hypot(axis[0], axis[1])), 1e-3))
+
+
+def flat_axis(rig):
+    axis = Vector(torso_axis(rig).tolist()).cross(Vector((0, 0, 1)))
+    return axis.normalized() if axis.length > 1e-6 else None
+
+
 def measure_frame(rig, basis, delta, rest, masks):
     apply_frame(rig, basis, delta, rest)
-    z = vertex_z(rig)
+    xyz = vertex_xyz(rig)
+    z = xyz[:, 2]
     body, feet = masks
     return {
         "low": float(z.min()),
         "body_low": float(z[body].min()),
         "foot_low": {side: float(z[mask].min()) for side, mask in feet.items()},
         "upright": torso_upright(rig),
+        "tilt": back_tilt(rig, xyz),
+        "flat_axis": flat_axis(rig),
         "legs": {side: leg_positions(rig, side) for side in LEGS},
     }
 
@@ -249,6 +303,23 @@ def contact_lift(m):
     gap = m["body_low"] - m["low"]
     weight = max(contact_weight(gap), lying_weight(m["upright"]))
     return -(m["low"] + weight * gap)
+
+
+def flat_angle(m):
+    near_floor = contact_weight(max(m["body_low"], 0.0))
+    return m["tilt"] * lying_weight(m["upright"]) * near_floor
+
+
+def flat_override(axis, angle):
+    if axis is None or abs(angle) < 1e-4:
+        return {}
+    q = Quaternion(axis, -angle)
+    return {name: q for name in FLAT_BONES}
+
+
+def flat_overrides(measures):
+    angles = smooth([flat_angle(m) for m in measures])
+    return [flat_override(m["flat_axis"], a) for m, a in zip(measures, angles)], angles
 
 
 def smooth(values, window=5):
@@ -330,11 +401,12 @@ def main():
     motion = load_motion(clip_id)
     rig = get_rig()
     ref = capture_reference(rig)
+    torso_fix = torso_correction(rig, motion["rest_joints"])
     masks = leg_masks(rig)
     rest = rest_rotations(rig)
     bones = ordered_bones(rig)
     worlds = [world_rotations(r, j) for r, j in zip(motion["root_quat"], motion["joint_quat"])]
-    corr = rest_corrections(ref, motion["rest_joints"])
+    corr = with_torso(rest_corrections(ref, motion["rest_joints"]), torso_fix)
     bases = [solve_frame(bones, world, ref, rest, corr) for world in worlds]
 
     new_action(rig, clip_id)
@@ -343,11 +415,15 @@ def main():
     ratio = (root_height(rig) - lowest_point(rig)) / float(motion["pelvis_height"])
     deltas = scale_deltas(root_deltas(motion["transl"]), ratio)
     measures = [measure_frame(rig, b, d, rest, masks) for b, d in zip(bases, deltas)]
+    flats, angles = flat_overrides(measures)
+    print(f"[retarget] 누운 자세 등 펴기 최대 {math.degrees(max(map(abs, angles))):.1f}°")
+    bases = [solve_frame(bones, w, ref, rest, corr, f) for w, f in zip(worlds, flats)]
+    measures = [measure_frame(rig, b, d, rest, masks) for b, d in zip(bases, deltas)]
     lifts = smooth([contact_lift(m) for m in measures])
     print(f"[retarget] {clip_id} scale ratio = {ratio:.3f}, 최대 발 보정 = {max(0.0, max_sink(measures, lifts)) * 100:.1f}cm")
 
-    for frame, (world, delta, lift, m) in enumerate(zip(worlds, deltas, lifts, measures), start=1):
-        basis = solve_frame(bones, world, ref, rest, corr, leg_overrides(m, lift))
+    for frame, (world, delta, lift, m, flat) in enumerate(zip(worlds, deltas, lifts, measures, flats), start=1):
+        basis = solve_frame(bones, world, ref, rest, corr, {**flat, **leg_overrides(m, lift)})
         apply_frame(rig, basis, delta + Vector((0, 0, lift)), rest)
         key_frame(rig, frame)
     setup_scene(motion["fps"], len(worlds))
