@@ -1,15 +1,17 @@
 import json
 import sys
 
-import cv2
 import numpy as np
 import torch
+from scipy.spatial.transform import Rotation
 
 from sim3d import paths
 
 COCO_BODY = list(range(5, 17))
 MIN_CONF = 0.5
-RANSAC_RATIO = 0.03
+OUTLIER_STEPS = (0.20, 0.10, 0.05)
+WORLD_UP = np.array([0.0, 0.0, 1.0])
+SMPL_TO_BLENDER = np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]], dtype=np.float64)
 
 
 def load_char_joints(clip_id):
@@ -20,9 +22,32 @@ def load_keypoints(clip_id):
     return torch.load(paths.vitpose_path(clip_id), map_location="cpu").numpy()[:, COCO_BODY]
 
 
-def load_intrinsics(clip_id):
-    K = torch.load(paths.gvhmr_result_path(clip_id), map_location="cpu")["K_fullimg"]
-    return np.asarray(K).reshape(-1, 3, 3)[0].astype(np.float64)
+def load_results(clip_id):
+    return torch.load(paths.gvhmr_result_path(clip_id), map_location="cpu")
+
+
+def load_intrinsics(res):
+    return np.asarray(res["K_fullimg"]).reshape(-1, 3, 3)[0].astype(np.float64)
+
+
+def gvhmr_rotation(res):
+    world = Rotation.from_rotvec(np.asarray(res["smpl_params_global"]["global_orient"]))
+    cam = Rotation.from_rotvec(np.asarray(res["smpl_params_incam"]["global_orient"]))
+    return (cam * world.inv()).mean().as_matrix() @ SMPL_TO_BLENDER.T
+
+
+def level_rotation(R):
+    forward = R[2]
+    right = np.cross(forward, WORLD_UP)
+    right /= np.linalg.norm(right)
+    if right @ R[0] < 0:
+        right = -right
+    down = np.cross(forward, right)
+    return np.stack([right, down, forward])
+
+
+def roll_deg(R):
+    return float(np.degrees(np.arcsin(np.clip(R[0] @ WORLD_UP, -1, 1))))
 
 
 def correspondences(joints3d, kps):
@@ -31,20 +56,30 @@ def correspondences(joints3d, kps):
     return joints3d[:n][keep].astype(np.float64), kps[:n, :, :2][keep].astype(np.float64)
 
 
-def solve_pose(obj, img, K, size):
-    thresh = RANSAC_RATIO * float(np.hypot(*size))
-    ok, rvec, tvec, inliers = cv2.solvePnPRansac(obj, img, K, None, reprojectionError=thresh,
-                                                 iterationsCount=500, flags=cv2.SOLVEPNP_EPNP)
-    if not ok:
-        raise RuntimeError("카메라 추정 실패: 대응점이 부족합니다.")
-    idx = inliers[:, 0]
-    rvec, tvec = cv2.solvePnPRefineLM(obj[idx], img[idx], K, None, rvec, tvec)
-    return rvec, tvec, idx
+def translation_rows(q, img, K):
+    fx, fy, cx, cy = K[0, 0], K[1, 1], K[0, 2], K[1, 2]
+    du, dv = cx - img[:, 0], cy - img[:, 1]
+    zeros = np.zeros(len(q))
+    A = np.concatenate([np.stack([np.full(len(q), fx), zeros, du], 1),
+                        np.stack([zeros, np.full(len(q), fy), dv], 1)])
+    b = np.concatenate([-(fx * q[:, 0] + du * q[:, 2]), -(fy * q[:, 1] + dv * q[:, 2])])
+    return A, b
 
 
-def reprojection_error(obj, img, K, rvec, tvec):
-    proj, _ = cv2.projectPoints(obj, rvec, tvec, K, None)
-    return float(np.median(np.linalg.norm(proj[:, 0] - img, axis=1)))
+def pixel_errors(q, t, img, K):
+    p = (q + t) @ K.T
+    return np.linalg.norm(p[:, :2] / p[:, 2:] - img, axis=1)
+
+
+def solve_translation(R, obj, img, K, size):
+    q = obj @ R.T
+    keep = np.arange(len(obj))
+    for ratio in OUTLIER_STEPS:
+        A, b = translation_rows(q[keep], img[keep], K)
+        t = np.linalg.lstsq(A, b, rcond=None)[0]
+        keep = np.where(pixel_errors(q, t, img, K) < ratio * float(np.hypot(*size)))[0]
+    A, b = translation_rows(q[keep], img[keep], K)
+    return np.linalg.lstsq(A, b, rcond=None)[0], keep
 
 
 def video_size(clip_id):
@@ -52,16 +87,20 @@ def video_size(clip_id):
 
 
 def fit_camera(clip_id):
-    K, size = load_intrinsics(clip_id), video_size(clip_id)
+    res, size = load_results(clip_id), video_size(clip_id)
+    K = load_intrinsics(res)
     obj, img = correspondences(load_char_joints(clip_id), load_keypoints(clip_id))
-    rvec, tvec, idx = solve_pose(obj, img, K, size)
+    R_gvhmr = gvhmr_rotation(res)
+    R = level_rotation(R_gvhmr)
+    t, idx = solve_translation(R, obj, img, K, size)
     return {
-        "R": cv2.Rodrigues(rvec)[0].tolist(),
-        "t": tvec[:, 0].tolist(),
+        "R": R.tolist(),
+        "t": t.tolist(),
         "K": K.tolist(),
         "size": size,
-        "error_px": reprojection_error(obj[idx], img[idx], K, rvec, tvec),
+        "error_px": float(np.median(pixel_errors(obj[idx] @ R.T, t, img[idx], K))),
         "inlier_ratio": len(idx) / len(obj),
+        "removed_roll_deg": roll_deg(R_gvhmr),
     }
 
 
@@ -73,7 +112,7 @@ def save_camera(cam, clip_id):
 
 def run(clip_id):
     cam = fit_camera(clip_id)
-    print(f"[camera] 재투영 오차 {cam['error_px']:.1f}px, 사용한 점 {cam['inlier_ratio']:.0%}")
+    print(f"[camera] 재투영 오차 {cam['error_px']:.1f}px, 사용한 점 {cam['inlier_ratio']:.0%}, 없앤 기울기 {cam['removed_roll_deg']:.1f}°")
     return save_camera(cam, clip_id)
 
 

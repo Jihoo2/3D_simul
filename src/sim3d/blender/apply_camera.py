@@ -46,12 +46,25 @@ def detach(obj):
     obj.parent = None
 
 
+FLOOR_NAMES = ("plane", "floor", "바닥")
+FLOOR_SCALE = 20.0
+
+
+def enlarge_floor():
+    for obj in bpy.context.scene.objects:
+        if obj.type == "MESH" and obj.parent is None and obj.name.lower().startswith(FLOOR_NAMES):
+            obj.scale.x *= FLOOR_SCALE
+            obj.scale.y *= FLOOR_SCALE
+            print(f"[camera] 바닥 넓힘: {obj.name}")
+
+
 def main():
     cam = load_camera(clip_id_from_args())
     obj = bpy.context.scene.camera
     detach(obj)
     obj.matrix_world = world_matrix(cam["R"], cam["t"])
     set_lens(obj.data, cam["K"], cam["size"])
+    enlarge_floor()
     print(f"[camera] 재투영 오차 중앙값 {cam['error_px']:.1f}px")
 
 
