@@ -19,9 +19,9 @@ def script_args(names):
     return args
 
 
-def run_blender(names, clip_id):
+def run_blender(names, clip_id, *extra):
     cmd = [BLENDER_EXE, "-b", windows_path(paths.CHARACTER_BLEND), "--python-exit-code", "1",
-           *script_args(names), "--", clip_id]
+           *script_args(names), "--", clip_id, *extra]
     subprocess.run(cmd, check=True)
 
 
