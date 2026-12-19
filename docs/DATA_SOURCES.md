@@ -34,3 +34,12 @@
 - 현재 동작 데이터는 GVHMR 결과에서 나왔으므로 상업용으로 쓸 수 없다.
 
 - **Poly Haven** (https://polyhaven.com): 실내 HDRI 15종, 바닥 텍스처 10종, CC0 (출처 표기 불필요, 상업 사용 가능). `scripts/fetch_assets.py`로 받으며 저장소에는 올리지 않는다.
+
+## 최종 시험 데이터 (개발 중 사용 금지, 저장소에 올리지 않음)
+| 데이터셋 | 라이선스 | 출처·인용 | 받는 곳 |
+|---|---|---|---|
+| **Le2i Fall Detection** | CC BY-NC-SA (비상업, 동일 조건) | Charfi et al., "Optimised spatio-temporal descriptors for real-time fall detection", JEI 2013 / DOI 10.25666/DATAUBFC-2024-04-09 | https://search-data.ubfc.fr/imvia/FR-13002091000019-2024-04-09_Fall-Detection-Dataset.html |
+| **UR Fall Detection (URFD)** | 명시 없음, 인용 요구 → 비상업 연구용으로 사용 | Kwolek & Kepski, "Human fall detection on embedded platform using depth maps and wireless accelerometer", CMPB 2014 | https://fenix.ur.edu.pl/~mkepski/ds/uf.html |
+
+- 두 데이터셋 모두 비상업 조건이다. 상업화할 때는 직접 촬영한 영상으로 최종 시험을 대체한다.
+- 상업 사용 가능 데이터: GMDCSA-24(학습 원본, CC BY 4.0 / 저장소는 MIT), CAUCAFall(개발 평가, CC BY 4.0), Poly Haven(CC0).
