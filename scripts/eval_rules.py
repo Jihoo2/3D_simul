@@ -1,3 +1,5 @@
+import sys
+
 import numpy as np
 import torch
 
@@ -42,7 +44,7 @@ def adl_detail(videos, classes, n):
 
 def main():
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    model = seq.load_model(WEIGHTS, device)
+    model = seq.load_model(sys.argv[1] if len(sys.argv) > 1 else WEIGHTS, device)
     videos = [(f, np.array([base.gt_label(p) for p in base.frames(f)]), video_classes(model, f, device))
               for f in base.videos()]
     for name, classes, n in RULES:

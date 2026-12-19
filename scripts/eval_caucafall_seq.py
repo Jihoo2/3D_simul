@@ -77,6 +77,6 @@ def main(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--weights", default=str(paths.ROOT / "runs" / "seq" / "exp2_kptseq" / "best.pt"))
-    parser.add_argument("--name", default="exp2_kptseq_fallen15")
+    parser.add_argument("--weights", default=str(paths.ROOT / "runs" / "seq" / "exp3_no_furniture_adl" / "best.pt"))
+    parser.add_argument("--name", default="exp3_fallen15")
     main(parser.parse_args())

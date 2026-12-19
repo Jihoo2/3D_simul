@@ -22,14 +22,25 @@ LIMBS = [[9, 10], [7, 8, 9, 10], [13, 14, 15, 16], [15, 16], [0, 1, 2, 3, 4]]
 TRAIN_N, VAL_N = 20000, 4000
 VAL_RATIO, SPLIT_SEED = 0.15, 0
 OUT = paths.ROOT / "runs" / "seq"
+# 가구(의자·침대)가 필요한 일상 동작: 가구 없이 리타게팅되어 바닥에 앉거나 누운 모습이 됨 → 학습 제외
+FURNITURE_HIP = 0.30
 
 
 # ---------- 데이터 읽기·나누기 ----------
+def furniture_adl(name, kpts):
+    return "adl" in name and kpts[:, 11:13, 2].mean(1).min() < FURNITURE_HIP
+
+
 def load_clips():
-    clips = {}
+    clips, skipped = {}, []
     for path in sorted(paths.OUTPUT_DIR.glob("*/kpts3d.npz")):
         d = np.load(path)
-        clips[path.parent.name] = (d["kpts"].astype(np.float64), d["states"].astype(int))
+        kpts = d["kpts"].astype(np.float64)
+        if furniture_adl(path.parent.name, kpts):
+            skipped.append(path.parent.name)
+            continue
+        clips[path.parent.name] = (kpts, d["states"].astype(int))
+    print(f"[seq] 가구 필요 일상 클립 제외 {len(skipped)}개: {skipped}")
     return clips
 
 
