@@ -1,0 +1,186 @@
+import argparse
+import json
+import math
+
+import numpy as np
+import torch
+import torch.nn as nn
+
+from sim3d import paths
+from sim3d.fall_model import CLASSES, FallGRU
+from sim3d.kpt_seq import FLIP_IDX, T, features
+
+IMG_W, IMG_H = 960, 540
+DIST, HEIGHT, HFOV = (2.5, 8.0), (1.0, 4.0), (45.0, 95.0)
+TARGET_Z = (0.5, 1.0)
+JITTER = 0.4
+SPEED = (0.7, 1.4)
+NOISE = (0.005, 0.03)
+DROP = (0.0, 0.15)
+BURST_PROB = 0.3
+LIMBS = [[9, 10], [7, 8, 9, 10], [13, 14, 15, 16], [15, 16], [0, 1, 2, 3, 4]]
+TRAIN_N, VAL_N = 20000, 4000
+VAL_RATIO, SPLIT_SEED = 0.15, 0
+OUT = paths.ROOT / "runs" / "seq"
+
+
+# ---------- 데이터 읽기·나누기 ----------
+def load_clips():
+    clips = {}
+    for path in sorted(paths.OUTPUT_DIR.glob("*/kpts3d.npz")):
+        d = np.load(path)
+        clips[path.parent.name] = (d["kpts"].astype(np.float64), d["states"].astype(int))
+    return clips
+
+
+def split_clips(names):
+    rng = np.random.default_rng(SPLIT_SEED)
+    val = set()
+    for kind in ("fall", "adl"):
+        group = sorted(c for c in names if kind in c)
+        rng.shuffle(group)
+        val.update(group[:max(1, round(len(group) * VAL_RATIO))])
+    return val
+
+
+def class_index(clips):
+    index = {k: [] for k in range(len(CLASSES))}
+    for name, (_, states) in clips.items():
+        for f, s in enumerate(states):
+            index[s].append((name, f))
+    return {k: v for k, v in index.items() if v}
+
+
+# ---------- 가상 카메라 ----------
+def look_at(pos, target):
+    fwd = (target - pos) / np.linalg.norm(target - pos)
+    right = np.cross(fwd, [0, 0, 1.0])
+    right /= np.linalg.norm(right)
+    return np.stack([right, np.cross(fwd, right), fwd])
+
+
+def random_camera(rng, center):
+    az, dist = rng.uniform(0, 2 * math.pi), rng.uniform(*DIST)
+    pos = np.array([center[0] + math.sin(az) * dist, center[1] - math.cos(az) * dist, rng.uniform(*HEIGHT)])
+    target = np.array([*(center + rng.uniform(-JITTER, JITTER, 2)), rng.uniform(*TARGET_Z)])
+    focal = IMG_W / (2 * math.tan(math.radians(rng.uniform(*HFOV)) / 2))
+    return pos, look_at(pos, target), focal
+
+
+def project(pts, camera):
+    pos, R, focal = camera
+    pc = (pts - pos) @ R.T
+    z = pc[..., 2:3]
+    xy = focal * pc[..., :2] / np.maximum(z, 1e-6) + [IMG_W / 2, IMG_H / 2]
+    inside = (xy[..., 0] >= 0) & (xy[..., 0] < IMG_W) & (xy[..., 1] >= 0) & (xy[..., 1] < IMG_H)
+    return xy, inside & (z[..., 0] > 0.1)
+
+
+# ---------- 창 만들기 ----------
+def window_kpts(kpts, end, speed):
+    t = np.clip(end - speed * np.arange(T)[::-1], 0, len(kpts) - 1)
+    i0 = np.floor(t).astype(int)
+    i1 = np.minimum(i0 + 1, len(kpts) - 1)
+    a = (t - i0)[:, None, None]
+    return kpts[i0] * (1 - a) + kpts[i1] * a
+
+
+def add_noise(rng, xy, mask):
+    scale = np.nanmedian(np.linalg.norm(xy.max(1) - xy.min(1), axis=-1))
+    return xy + rng.normal(0, rng.uniform(*NOISE) * scale, xy.shape)
+
+
+def drop_points(rng, mask):
+    mask = mask & (rng.random(mask.shape) >= rng.uniform(*DROP))
+    if rng.random() < BURST_PROB:
+        a = rng.integers(T)
+        mask[a:a + rng.integers(5, T + 1), LIMBS[rng.integers(len(LIMBS))]] = False
+    return mask
+
+
+def flip(rng, xy, mask):
+    if rng.random() < 0.5:
+        xy = xy.copy()
+        xy[..., 0] = IMG_W - xy[..., 0]
+        return xy[:, FLIP_IDX], mask[:, FLIP_IDX]
+    return xy, mask
+
+
+def make_sample(rng, clips, index, augment):
+    k = list(index)[rng.integers(len(index))]
+    name, end = index[k][rng.integers(len(index[k]))]
+    kpts, _ = clips[name]
+    center = kpts[:, 11:13, :2].mean((0, 1))
+    window = window_kpts(kpts, end, rng.uniform(*SPEED) if augment else 1.0)
+    xy, mask = project(window, random_camera(rng, center))
+    if augment:
+        xy, mask = flip(rng, add_noise(rng, xy, mask), drop_points(rng, mask))
+    return features(xy, mask), k
+
+
+def make_set(clips, n, seed, augment):
+    rng, index = np.random.default_rng(seed), class_index(clips)
+    pairs = [make_sample(rng, clips, index, augment) for _ in range(n)]
+    return torch.from_numpy(np.stack([p[0] for p in pairs])), torch.tensor([p[1] for p in pairs])
+
+
+# ---------- 학습·평가 ----------
+def predict(model, X, device, batch=1024):
+    model.eval()
+    with torch.no_grad():
+        return torch.cat([model(X[i:i + batch].to(device)).argmax(1).cpu() for i in range(0, len(X), batch)])
+
+
+def scores(pred, y):
+    recall = [float((pred[y == k] == k).float().mean()) for k in range(len(CLASSES))]
+    pf, yf = pred > 0, y > 0
+    tp = int((pf & yf).sum())
+    p, r = tp / max(int(pf.sum()), 1), tp / max(int(yf.sum()), 1)
+    return recall, 2 * p * r / max(p + r, 1e-9)
+
+
+def train_epoch(model, opt, X, y, device, batch=256):
+    model.train()
+    loss_fn, perm, total = nn.CrossEntropyLoss(), torch.randperm(len(X)), 0.0
+    for i in range(0, len(X), batch):
+        idx = perm[i:i + batch]
+        loss = loss_fn(model(X[idx].to(device)), y[idx].to(device))
+        opt.zero_grad()
+        loss.backward()
+        opt.step()
+        total += loss.item() * len(idx)
+    return total / len(X)
+
+
+def main(args):
+    clips = load_clips()
+    val_names = split_clips(clips)
+    train = {k: v for k, v in clips.items() if k not in val_names}
+    val = {k: v for k, v in clips.items() if k in val_names}
+    print(f"[seq] 클립 학습 {len(train)} / 검증 {len(val)}")
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    model = FallGRU().to(device)
+    opt = torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=1e-4)
+    Xv, yv = make_set(val, VAL_N, seed=999, augment=False)
+    out = OUT / args.name
+    out.mkdir(parents=True, exist_ok=True)
+    best = -1.0
+    for epoch in range(1, args.epochs + 1):
+        X, y = make_set(train, TRAIN_N, seed=epoch, augment=True)
+        loss = train_epoch(model, opt, X, y, device)
+        recall, f1 = scores(predict(model, Xv, device), yv)
+        mark = ""
+        if f1 > best:
+            best, mark = f1, " *"
+            torch.save({"state": model.state_dict(), "val_clips": sorted(val_names)}, out / "best.pt")
+        print(f"[seq] {epoch:2d} 손실 {loss:.3f} | 검증 재현율 normal {recall[0]:.2f} falling {recall[1]:.2f} "
+              f"fallen {recall[2]:.2f} | 쓰러짐 F1 {f1:.3f}{mark}")
+    (out / "summary.json").write_text(json.dumps({"best_fall_f1": best}, indent=1))
+    print(f"[seq] 최고 쓰러짐 F1 {best:.3f} → {out / 'best.pt'}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--epochs", type=int, default=30)
+    parser.add_argument("--name", default="exp2_kptseq")
+    main(parser.parse_args())

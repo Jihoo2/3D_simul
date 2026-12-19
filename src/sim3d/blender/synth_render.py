@@ -672,7 +672,34 @@ def report(clip_id, seed, frames, labels, start):
           f"화면 밖이라 제외 {len(frames) - len(labels)}장, {time.time() - start:.0f}초")
 
 
+# ---------- 관절 내보내기 모드 (렌더 없음) ----------
+def export_mode():
+    args = cli_args()
+    return len(args) > 1 and args[1] == "kpts3d"
+
+
+def collect_keypoints(scene, rig, face):
+    frames = []
+    for f in range(scene.frame_start, scene.frame_end + 1):
+        scene.frame_set(f)
+        frames.append(keypoints_world(rig, face))
+    return np.array(frames, dtype=np.float32)
+
+
+def export_keypoints(clip_id):
+    scene, rig = bpy.context.scene, bpy.data.objects[RIG_NAME]
+    upright, hips = track_torso(rig, scene)
+    states = state_labels(upright, hips)
+    body = max(character_meshes(rig), key=lambda o: len(o.data.vertices))
+    kpts = collect_keypoints(scene, rig, face_rest_points(rig, body))
+    path = project_root() / "outputs" / clip_id / "kpts3d.npz"
+    np.savez(path, kpts=kpts, states=states.astype(np.int8), fps=scene.render.fps / scene.render.fps_base)
+    print(f"[kpts3d] {clip_id}: {kpts.shape}, 상태별 {np.bincount(states, minlength=3).tolist()}")
+
+
 def main():
+    if export_mode():
+        return export_keypoints(cli_args()[0])
     start = time.time()
     clip_id, seed = parse_args()
     rng = np.random.default_rng(seed)
