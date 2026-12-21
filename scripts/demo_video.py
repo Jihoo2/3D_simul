@@ -8,11 +8,11 @@ import torch
 from ultralytics import YOLO
 
 from sim3d import paths
-from sim3d.fall_model import FallGRU
+from sim3d.fall_model import load_model
 from sim3d.kpt_seq import features, frames_needed, resample
 
 POSE = "yolo11s-pose.pt"
-WEIGHTS = paths.ROOT / "runs" / "seq" / "exp3_no_furniture_adl" / "best.pt"
+WEIGHTS = ",".join(str(paths.ROOT / "runs" / "seq" / f"cmp_nobody_s{s}" / "best.pt") for s in (1, 2, 3))   # 시드 3개 앙상블
 OUT_DIR = paths.ROOT / "runs" / "demo"
 KPT_CONF = 0.3
 ALARM_SEC = 0.75   # fallen이 0.75초 이어지면 경보
@@ -26,9 +26,7 @@ DISPLAY_WIN = 9   # 화면 표시만 최근 9프레임 다수결 (경보 판단�
 
 # ---------- 모델 ----------
 def load_classifier(device):
-    model = FallGRU().to(device)
-    model.load_state_dict(torch.load(WEIGHTS, map_location=device)["state"])
-    return model.eval()
+    return load_model(WEIGHTS, device)
 
 
 def best_person(result):

@@ -18,6 +18,8 @@ SPEED = (0.7, 1.4)
 NOISE = (0.005, 0.03)
 DROP = (0.0, 0.15)
 BURST_PROB = 0.3
+USE_BODY = False   # 체형 증강: 시드 3개 비교에서 효과 없음 (오경보 평균 1.3 → 3.0)
+BODY_RANGE = {"torso": 0.10, "leg": 0.10, "arm": 0.10, "shoulder": 0.15, "hip": 0.15, "head": 0.10}
 LIMBS = [[9, 10], [7, 8, 9, 10], [13, 14, 15, 16], [15, 16], [0, 1, 2, 3, 4]]
 TRAIN_N, VAL_N = 20000, 4000
 VAL_RATIO, SPLIT_SEED = 0.15, 0
@@ -87,6 +89,40 @@ def project(pts, camera):
     return xy, inside & (z[..., 0] > 0.1)
 
 
+# ---------- 체형 증강 (관절 사이 길이만 바꾸고 자세는 유지) ----------
+def body_factors(rng):
+    return {k: 1 + rng.uniform(-r, r) for k, r in BODY_RANGE.items()}
+
+
+def scale_chain(out, src, parent, child, s):
+    out[:, child] = out[:, parent] + s * (src[:, child] - src[:, parent])
+
+
+def reshape_body(src, f):
+    out = src.copy()
+    hip_mid, sh_mid = src[:, 11:13].mean(1), src[:, 5:7].mean(1)
+    new_sh_mid = hip_mid + f["torso"] * (sh_mid - hip_mid)
+    for side in (0, 1):
+        out[:, 11 + side] = hip_mid + f["hip"] * (src[:, 11 + side] - hip_mid)
+        scale_chain(out, src, 11 + side, 13 + side, f["leg"])
+        scale_chain(out, src, 13 + side, 15 + side, f["leg"])
+        out[:, 5 + side] = new_sh_mid + f["shoulder"] * (src[:, 5 + side] - sh_mid)
+        scale_chain(out, src, 5 + side, 7 + side, f["arm"])
+        scale_chain(out, src, 7 + side, 9 + side, f["arm"])
+    out[:, :5] = new_sh_mid[:, None] + f["head"] * (src[:, :5] - sh_mid[:, None])
+    return out
+
+
+def keep_floor(src, out):
+    out = out.copy()
+    out[..., 2] += (src[..., 2].min(1) - out[..., 2].min(1))[:, None]
+    return out
+
+
+def random_body(rng, window):
+    return keep_floor(window, reshape_body(window, body_factors(rng)))
+
+
 # ---------- 창 만들기 ----------
 def window_kpts(kpts, end, speed):
     t = np.clip(end - speed * np.arange(T)[::-1], 0, len(kpts) - 1)
@@ -123,6 +159,8 @@ def make_sample(rng, clips, index, augment):
     kpts, _ = clips[name]
     center = kpts[:, 11:13, :2].mean((0, 1))
     window = window_kpts(kpts, end, rng.uniform(*SPEED) if augment else 1.0)
+    if augment and USE_BODY:
+        window = random_body(rng, window)
     xy, mask = project(window, random_camera(rng, center))
     if augment:
         xy, mask = flip(rng, add_noise(rng, xy, mask), drop_points(rng, mask))
@@ -164,6 +202,9 @@ def train_epoch(model, opt, X, y, device, batch=256):
 
 
 def main(args):
+    global USE_BODY
+    USE_BODY = not args.no_body
+    torch.manual_seed(args.seed)
     clips = load_clips()
     val_names = split_clips(clips)
     train = {k: v for k, v in clips.items() if k not in val_names}
@@ -177,7 +218,7 @@ def main(args):
     out.mkdir(parents=True, exist_ok=True)
     best = -1.0
     for epoch in range(1, args.epochs + 1):
-        X, y = make_set(train, TRAIN_N, seed=epoch, augment=True)
+        X, y = make_set(train, TRAIN_N, seed=args.seed * 1000 + epoch, augment=True)
         loss = train_epoch(model, opt, X, y, device)
         recall, f1 = scores(predict(model, Xv, device), yv)
         mark = ""
@@ -194,4 +235,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--epochs", type=int, default=30)
     parser.add_argument("--name", default="exp2_kptseq")
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--no-body", action="store_true")
     main(parser.parse_args())

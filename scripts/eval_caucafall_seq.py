@@ -7,7 +7,7 @@ from ultralytics import YOLO
 
 import eval_caucafall as base
 from sim3d import paths
-from sim3d.fall_model import FallGRU
+from sim3d.fall_model import load_model
 from sim3d.kpt_seq import TARGET_FPS, features, frames_needed, resample
 
 CACHE = paths.ROOT / "runs" / "eval" / "cauca_kpts"
@@ -64,12 +64,6 @@ def classify(model, feats, device):
         return model(torch.from_numpy(feats).to(device)).argmax(1).cpu().numpy()
 
 
-def load_model(weights, device):
-    model = FallGRU().to(device)
-    model.load_state_dict(torch.load(weights, map_location=device)["state"])
-    return model.eval()
-
-
 def main(args):
     device = "cuda" if torch.cuda.is_available() else "cpu"
     pose, model, rows = YOLO(POSE), load_model(args.weights, device), []
@@ -90,6 +84,6 @@ def main(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--weights", default=str(paths.ROOT / "runs" / "seq" / "exp3_no_furniture_adl" / "best.pt"))
-    parser.add_argument("--name", default="exp3_fps_alarm075s")
+    parser.add_argument("--weights", default=",".join(str(paths.ROOT / "runs" / "seq" / f"cmp_nobody_s{s}" / "best.pt") for s in (1, 2, 3)))
+    parser.add_argument("--name", default="ensemble3_fps")
     main(parser.parse_args())
