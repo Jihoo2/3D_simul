@@ -138,7 +138,7 @@ def run(src, name):
     fps = cap.get(cv2.CAP_PROP_FPS) or 30
     writer, path = open_writer(cap, name, fps)
     decide_at = max(round(ALARM_SEC * fps), round(POST_SEC * fps))
-    buffer, prob_hist, shown_hist = deque(maxlen=frames_needed(fps)), [], []
+    buffer, prob_hist, raw_hist, shown_hist = deque(maxlen=frames_needed(fps)), [], [], []
     run_len, event, counts, frame_no = 0, None, {"fall": 0, "floor": 0}, 0
     while True:
         ok, frame = cap.read()
@@ -152,7 +152,8 @@ def run(src, name):
             counts[new_event] += 1
         event = new_event
         state = int(probs.argmax()) if probs is not None else None
-        shown_hist.append(shown_state(shown_hist + [state]) if state is not None else None)
+        raw_hist.append(state)
+        shown_hist.append(shown_state(raw_hist) if state is not None else None)
         if person:
             draw_person(frame, *person, shown_hist[-1])
         if event:
