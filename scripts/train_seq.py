@@ -7,7 +7,7 @@ import torch
 import torch.nn as nn
 
 from sim3d import paths
-from sim3d.fall_model import CLASSES, FallGRU
+from sim3d.fall_model import CLASSES, FLOOR_CLASSES, FallGRU
 from sim3d.kpt_seq import FLIP_IDX, T, features
 
 IMG_W, IMG_H = 960, 540
@@ -26,6 +26,8 @@ VAL_RATIO, SPLIT_SEED = 0.15, 0
 OUT = paths.ROOT / "runs" / "seq"
 # 가구(의자·침대)가 필요한 일상 동작: 가구 없이 리타게팅되어 바닥에 앉거나 누운 모습이 됨 → 학습 제외
 FURNITURE_HIP = 0.30
+USE_FLOOR = False   # --floor: 일상 동작의 바닥 프레임을 floor 클래스로 (2단계 경보)
+BED_CLIPS = {"gmd_s2_adl_16", "gmd_s4_adl_08"}   # 원본 영상 확인 결과 침대 위 동작 → 계속 제외
 
 
 # ---------- 데이터 읽기·나누기 ----------
@@ -33,16 +35,24 @@ def furniture_adl(name, kpts):
     return "adl" in name and kpts[:, 11:13, 2].mean(1).min() < FURNITURE_HIP
 
 
+def skip_clip(name, kpts):
+    return name in BED_CLIPS if USE_FLOOR else furniture_adl(name, kpts)
+
+
+def clip_states(name, states):
+    return np.where(states > 0, 3, 0) if USE_FLOOR and "adl" in name else states
+
+
 def load_clips():
     clips, skipped = {}, []
     for path in sorted(paths.OUTPUT_DIR.glob("*/kpts3d.npz")):
         d = np.load(path)
         kpts = d["kpts"].astype(np.float64)
-        if furniture_adl(path.parent.name, kpts):
+        if skip_clip(path.parent.name, kpts):
             skipped.append(path.parent.name)
             continue
-        clips[path.parent.name] = (kpts, d["states"].astype(int))
-    print(f"[seq] 가구 필요 일상 클립 제외 {len(skipped)}개: {skipped}")
+        clips[path.parent.name] = (kpts, clip_states(path.parent.name, d["states"].astype(int)))
+    print(f"[seq] 제외 {len(skipped)}개: {skipped}")
     return clips
 
 
@@ -57,7 +67,7 @@ def split_clips(names):
 
 
 def class_index(clips):
-    index = {k: [] for k in range(len(CLASSES))}
+    index = {k: [] for k in range(len(FLOOR_CLASSES))}
     for name, (_, states) in clips.items():
         for f, s in enumerate(states):
             index[s].append((name, f))
@@ -181,8 +191,8 @@ def predict(model, X, device, batch=1024):
 
 
 def scores(pred, y):
-    recall = [float((pred[y == k] == k).float().mean()) for k in range(len(CLASSES))]
-    pf, yf = pred > 0, y > 0
+    recall = [float((pred[y == k] == k).float().mean()) for k in range(int(y.max()) + 1)]
+    pf, yf = (pred == 1) | (pred == 2), (y == 1) | (y == 2)
     tp = int((pf & yf).sum())
     p, r = tp / max(int(pf.sum()), 1), tp / max(int(yf.sum()), 1)
     return recall, 2 * p * r / max(p + r, 1e-9)
@@ -204,6 +214,8 @@ def train_epoch(model, opt, X, y, device, batch=256):
 def main(args):
     global USE_BODY
     USE_BODY = not args.no_body
+    global USE_FLOOR
+    USE_FLOOR = args.floor
     torch.manual_seed(args.seed)
     clips = load_clips()
     val_names = split_clips(clips)
@@ -211,7 +223,8 @@ def main(args):
     val = {k: v for k, v in clips.items() if k in val_names}
     print(f"[seq] 클립 학습 {len(train)} / 검증 {len(val)}")
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    model = FallGRU().to(device)
+    n_classes = len(FLOOR_CLASSES) if USE_FLOOR else len(CLASSES)
+    model = FallGRU(classes=n_classes).to(device)
     opt = torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=1e-4)
     Xv, yv = make_set(val, VAL_N, seed=999, augment=False)
     out = OUT / args.name
@@ -224,9 +237,9 @@ def main(args):
         mark = ""
         if f1 > best:
             best, mark = f1, " *"
-            torch.save({"state": model.state_dict(), "val_clips": sorted(val_names)}, out / "best.pt")
-        print(f"[seq] {epoch:2d} 손실 {loss:.3f} | 검증 재현율 normal {recall[0]:.2f} falling {recall[1]:.2f} "
-              f"fallen {recall[2]:.2f} | 쓰러짐 F1 {f1:.3f}{mark}")
+            torch.save({"state": model.state_dict(), "val_clips": sorted(val_names), "classes": n_classes}, out / "best.pt")
+        rec = " ".join(f"{n} {r:.2f}" for n, r in zip(FLOOR_CLASSES, recall))
+        print(f"[seq] {epoch:2d} 손실 {loss:.3f} | 검증 재현율 {rec} | 쓰러짐 F1 {f1:.3f}{mark}")
     (out / "summary.json").write_text(json.dumps({"best_fall_f1": best}, indent=1))
     print(f"[seq] 최고 쓰러짐 F1 {best:.3f} → {out / 'best.pt'}")
 
@@ -237,4 +250,5 @@ if __name__ == "__main__":
     parser.add_argument("--name", default="exp2_kptseq")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--no-body", action="store_true")
+    parser.add_argument("--floor", action="store_true")
     main(parser.parse_args())

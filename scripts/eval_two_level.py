@@ -1,0 +1,65 @@
+"""2단계 경보 평가: 바닥에 내려온 순간의 1.5초로 '낙상(🔴)'과 '바닥 체류(🟠)'를 가른다."""
+import sys
+
+import numpy as np
+import torch
+
+import eval_caucafall as base
+import eval_caucafall_seq as seq
+from sim3d.fall_model import Ensemble
+
+DOWN = (2, 3)
+PRE_SEC, POST_SEC = 0.5, 1.0   # 바닥 도착 0.5초 전 ~ 1초 후로 판정 (내려오는 순간의 속도가 핵심)
+ALPHA = 0.5                     # 낙상 근거가 floor 근거의 0.5배만 넘어도 낙상 (미검출 우선)
+
+
+def frame_probs(model, feats, device):
+    with torch.no_grad():
+        out = model(torch.from_numpy(feats).to(device))
+        return (out if isinstance(model, Ensemble) else out.softmax(1)).cpu().numpy()
+
+
+def runs(flags):
+    start = None
+    for i, f in enumerate(list(flags) + [False]):
+        if f and start is None:
+            start = i
+        elif not f and start is not None:
+            yield start, i
+            start = None
+
+
+def judge(p, start, fps):
+    seg = p[max(0, start - round(PRE_SEC * fps)):start + round(POST_SEC * fps)]
+    return "fall" if seg[:, 1].sum() + seg[:, 2].sum() >= ALPHA * seg[:, 3].sum() else "floor"
+
+
+def video_events(model, folder, device):
+    d, fps = np.load(seq.cache_path(folder)), seq.video_fps(folder)
+    p = frame_probs(model, seq.windows(d["xy"], d["conf"] >= seq.KPT_CONF, fps), device)
+    p[d["conf"].sum(1) == 0] = np.eye(p.shape[1])[0]
+    down = np.isin(p.argmax(1), DOWN)
+    return {judge(p, s, fps) for s, e in runs(down) if e - s >= seq.alarm_frames(fps)}
+
+
+def main(weights):
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    model = seq.load_model(weights, device)
+    table = {}
+    for folder in base.videos():
+        ev = video_events(model, folder, device)
+        row = table.setdefault(folder.name, [0, 0, 0])
+        row[0] += 1
+        row[1] += "fall" in ev
+        row[2] += "floor" in ev and "fall" not in ev
+    falls = sum(v[1] for k, v in table.items() if k.startswith("Fall"))
+    fa = sum(v[1] for k, v in table.items() if not k.startswith("Fall"))
+    floor_adl = sum(v[2] for k, v in table.items() if not k.startswith("Fall"))
+    floor_fall = sum(v[2] for k, v in table.items() if k.startswith("Fall"))
+    print(f"[two] 낙상 → 🔴 {falls}/50 (🟠로만 잡힘 {floor_fall}), 일상 → 🔴 {fa}/50, 일상 → 🟠 {floor_adl}/50")
+    for name, (n, red, orange) in sorted(table.items()):
+        print(f"[two]   {name:16s} 🔴 {red}/{n}  🟠 {orange}/{n}")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])

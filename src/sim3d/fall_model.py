@@ -3,6 +3,7 @@ import torch.nn as nn
 
 FEAT_DIM = 51
 CLASSES = ["normal", "falling", "fallen"]
+FLOOR_CLASSES = CLASSES + ["floor"]   # floor: 넘어지지 않고 스스로 바닥에 앉거나 누움
 
 
 class FallGRU(nn.Module):
@@ -19,8 +20,9 @@ class FallGRU(nn.Module):
 
 # ---------- 모델 읽기 (쉼표로 여러 개 주면 앙상블) ----------
 def load_single(weights, device):
-    model = FallGRU().to(device)
-    model.load_state_dict(torch.load(weights, map_location=device)["state"])
+    ckpt = torch.load(weights, map_location=device)
+    model = FallGRU(classes=ckpt.get("classes", len(CLASSES))).to(device)
+    model.load_state_dict(ckpt["state"])
     return model.eval()
 
 
