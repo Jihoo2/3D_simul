@@ -13,6 +13,7 @@ from sim3d.kpt_seq import frames_needed
 
 FORGET_SEC = 2.0
 TRACKER = "bytetrack.yaml"
+WAIT_COLOR = (160, 160, 160)
 
 
 # ---------- 사람별 상태 ----------
@@ -30,7 +31,11 @@ def tracked_people(result):
 
 def update_person(p, xy, conf, model, fps, device, decide_at, frame_no):
     p["buffer"].append((xy, conf >= dv.KPT_CONF))
+    p["last"] = frame_no
     probs = dv.class_probs(model, p["buffer"], fps, device)
+    if probs is None:
+        p["shown"].append(None)
+        return None
     p["probs"].append(probs)
     p["run"] = p["run"] + 1 if dv.is_down(probs) else 0
     new = dv.update_event(p["event"], p["run"], p["probs"], fps, decide_at)
@@ -38,7 +43,6 @@ def update_person(p, xy, conf, model, fps, device, decide_at, frame_no):
     p["event"] = new
     p["raw"].append(int(probs.argmax()))
     p["shown"].append(dv.shown_state(p["raw"]))
-    p["last"] = frame_no
     return started
 
 
@@ -57,9 +61,11 @@ def worst_event(people):
 def draw_label(frame, box, pid, p):
     state = p["shown"][-1]
     x1, y1 = box[:2].astype(int)
-    text = f"ID {pid} {dv.NAMES[state]}" + (f" [{p['event'].upper()}]" if p["event"] else "")
-    cv2.putText(frame, text, (x1, max(y1 - 8, 50)), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 0), 4)
-    cv2.putText(frame, text, (x1, max(y1 - 8, 50)), cv2.FONT_HERSHEY_SIMPLEX, 0.6, dv.COLORS[state], 2)
+    name, color = ("WAIT", WAIT_COLOR) if state is None else (dv.NAMES[state], dv.COLORS[state])
+    text = f"ID {pid} {name}" + (f" [{p['event'].upper()}]" if p["event"] else "")
+    org = (x1, max(y1 - 8, 50))
+    cv2.putText(frame, text, org, cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 0), 4)
+    cv2.putText(frame, text, org, cv2.FONT_HERSHEY_SIMPLEX, 0.6, color, 2)
 
 
 # ---------- 실행 ----------
@@ -82,7 +88,8 @@ def run(src, name):
             started = update_person(p, xy, conf, model, fps, device, decide_at, frame_no)
             if started:
                 counts[started] += 1
-            dv.draw_person(frame, box, xy, conf >= dv.KPT_CONF, p["shown"][-1])
+            if p["shown"][-1] is not None:
+                dv.draw_person(frame, box, xy, conf >= dv.KPT_CONF, p["shown"][-1])
             draw_label(frame, box, pid, p)
         forget_old(people, frame_no, fps)
         event = worst_event(people)

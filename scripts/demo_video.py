@@ -31,6 +31,9 @@ TIMELINE_H, TIMELINE_STEP = 14, 2
 
 
 # ---------- 모델 ----------
+MIN_VISIBLE = 9   # 이번 프레임에 보이는 관절이 이보다 적으면 판단 보류
+
+
 def best_person(result):
     if len(result.boxes) == 0:
         return None
@@ -39,13 +42,14 @@ def best_person(result):
             result.keypoints.conf[i].cpu().numpy())
 
 
-def padded(buffer):
-    items = list(buffer)
-    return [items[0]] * (buffer.maxlen - len(items)) + items
+def ready(buffer):
+    return len(buffer) == buffer.maxlen and int(buffer[-1][1].sum()) >= MIN_VISIBLE
 
 
 def class_probs(model, buffer, fps, device):
-    items = padded(buffer)
+    if not ready(buffer):
+        return None
+    items = list(buffer)
     xy, mask = resample(np.stack([b[0] for b in items]), np.stack([b[1] for b in items]), fps)
     with torch.no_grad():
         out = model(torch.from_numpy(features(xy, mask))[None].to(device))
@@ -58,7 +62,8 @@ def process_frame(frame, pose, model, buffer, fps, device):
         return None, None
     box, xy, conf = person
     buffer.append((xy, conf >= KPT_CONF))
-    return class_probs(model, buffer, fps, device), (box, xy, conf >= KPT_CONF)
+    probs = class_probs(model, buffer, fps, device)
+    return (probs, (box, xy, conf >= KPT_CONF)) if probs is not None else (None, None)
 
 
 # ---------- 2단계 경보 ----------
