@@ -43,3 +43,8 @@
 
 - 두 데이터셋 모두 비상업 조건이다. 상업화할 때는 직접 촬영한 영상으로 최종 시험을 대체한다.
 - 상업 사용 가능 데이터: GMDCSA-24(학습 원본, CC BY 4.0 / 저장소는 MIT), CAUCAFall(개발 평가, CC BY 4.0), Poly Haven(CC0).
+
+## 고해상도 변환 (Super-Resolution)
+- Real-ESRGAN `realesr-general-x4v3.pth` — https://github.com/xinntao/Real-ESRGAN (BSD-3-Clause). 가중치는 `models/sr/`에 로컬 보관, 저장소에 올리지 않음
+- spandrel (MIT) — https://github.com/chaiNNer-org/spandrel : 가중치 로더
+- 용도: 저해상도 입력을 키워서 검출기에 넘기는 선택 부품 (`src/sim3d/enhance.py`)

@@ -1,4 +1,6 @@
 import argparse
+import os
+import shutil
 
 import cv2
 import numpy as np
@@ -10,7 +12,12 @@ from sim3d import paths
 from sim3d.fall_model import load_model
 from sim3d.kpt_seq import TARGET_FPS, features, frames_needed, resample
 
-CACHE = paths.ROOT / "runs" / "eval" / "cauca_kpts"
+DEGRADE = os.environ.get("DEGRADE")   # 예: "240" → 세로 240px로 줄였다 키운 열화 영상 실험 (캐시 분리)
+JPEG_QUALITY = 60
+SR = os.environ.get("SR")   # 예: "x4v3" → 단순 확대 대신 고해상도 변환 (DEGRADE와 함께)
+_SR_MODEL = []
+TMP = paths.ROOT / "runs" / "eval" / "degrade_tmp"
+CACHE = paths.ROOT / "runs" / "eval" / ("cauca_kpts" + (f"_{DEGRADE}" if DEGRADE else "") + (f"_sr{SR}" if SR else ""))
 POSE = "yolo11s-pose.pt"
 KPT_CONF = 0.3
 ALARM_CLASSES = [2]   # fallen만 경보에 사용 (falling은 일상 동작에서도 자주 나옴)
@@ -29,15 +36,51 @@ def best_person(result):
     return result.keypoints.xy[i].cpu().numpy(), result.keypoints.conf[i].cpu().numpy()
 
 
+def sr_model():
+    if not _SR_MODEL:
+        from sim3d.enhance import load_sr
+        _SR_MODEL.append(load_sr(SR, "cuda" if torch.cuda.is_available() else "cpu"))
+    return _SR_MODEL[0]
+
+
+def enlarge(small, size):
+    if not SR:
+        return cv2.resize(small, size, interpolation=cv2.INTER_LINEAR)
+    from sim3d.enhance import upscale
+    return cv2.resize(upscale(sr_model(), small), size, interpolation=cv2.INTER_AREA)
+
+
+def degrade(img, height):
+    img = img if isinstance(img, np.ndarray) else cv2.imread(str(img))
+    h, w = img.shape[:2]
+    small = cv2.resize(img, (round(w * height / h), height), interpolation=cv2.INTER_AREA)
+    ok, buf = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
+    return enlarge(cv2.imdecode(buf, cv2.IMREAD_COLOR), (w, h))
+
+
+def degrade_files(imgs, height):
+    shutil.rmtree(TMP, ignore_errors=True)
+    TMP.mkdir(parents=True)
+    out = []
+    for i, im in enumerate(imgs):
+        path = TMP / f"{i:05d}.png"
+        cv2.imwrite(str(path), degrade(im, height))
+        out.append(path)
+    return out
+
+
 def extract(pose, folder, imgs):
     path = cache_path(folder)
     if path.exists():
         d = np.load(path)
         return d["xy"], d["conf"]
+    if DEGRADE:
+        imgs = degrade_files(imgs, int(DEGRADE))
     pairs = [best_person(r) for r in base.predict_chunks(pose, imgs, imgsz=960, conf=0.25)]
     xy, conf = np.array([p[0] for p in pairs]), np.array([p[1] for p in pairs])
     CACHE.mkdir(parents=True, exist_ok=True)
     np.savez(path, xy=xy, conf=conf)
+    shutil.rmtree(TMP, ignore_errors=True)
     return xy, conf
 
 
