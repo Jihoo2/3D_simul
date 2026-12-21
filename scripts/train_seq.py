@@ -18,6 +18,9 @@ SPEED = (0.7, 1.4)
 NOISE = (0.005, 0.03)
 DROP = (0.0, 0.15)
 BURST_PROB = 0.3
+BANK_PATH = paths.ROOT / "runs" / "seq" / "kpt_noise.npz"   # 실측 저해상도 관절 노이즈 (measure_kpt_noise.py)
+BANK_PROB = 0.5   # --bank일 때 실측 노이즈를 더할 샘플 비율
+BANK = None
 USE_BODY = False   # 체형 증강: 시드 3개 비교에서 효과 없음 (오경보 평균 1.3 → 3.0)
 BODY_RANGE = {"torso": 0.10, "leg": 0.10, "arm": 0.10, "shoulder": 0.15, "hip": 0.15, "head": 0.10}
 LIMBS = [[9, 10], [7, 8, 9, 10], [13, 14, 15, 16], [15, 16], [0, 1, 2, 3, 4]]
@@ -155,6 +158,30 @@ def drop_points(rng, mask):
     return mask
 
 
+def load_bank():
+    d = np.load(BANK_PATH)
+    ok, starts = d["valid"], d["starts"]
+    segs = [t for a, b in zip(starts[:-1], starts[1:]) for t in range(a, b - T + 1) if ok[t:t + T].all()]
+    return {"err": d["err"], "drop": d["drop"], "miss": d["miss"], "segs": np.array(segs)}
+
+
+def frame_heights(xy, mask, scale):
+    hi = np.where(mask, xy[..., 1], -np.inf).max(1)
+    lo = np.where(mask, xy[..., 1], np.inf).min(1)
+    h = np.where(mask.any(1), hi - lo, scale)
+    return np.maximum(h, 0.25 * scale)
+
+
+def bank_noise(rng, xy, mask):
+    t = BANK["segs"][rng.integers(len(BANK["segs"]))]
+    err, drop, miss = BANK["err"][t:t + T], BANK["drop"][t:t + T], BANK["miss"][t:t + T]
+    scale = np.nanmedian(np.linalg.norm(xy.max(1) - xy.min(1), axis=-1))
+    xy = xy + err * frame_heights(xy, mask, scale)[:, None, None]
+    mask = mask & ~drop
+    mask[miss] = False
+    return xy, mask
+
+
 def flip(rng, xy, mask):
     if rng.random() < 0.5:
         xy = xy.copy()
@@ -173,7 +200,10 @@ def make_sample(rng, clips, index, augment):
         window = random_body(rng, window)
     xy, mask = project(window, random_camera(rng, center))
     if augment:
-        xy, mask = flip(rng, add_noise(rng, xy, mask), drop_points(rng, mask))
+        xy, mask = add_noise(rng, xy, mask), drop_points(rng, mask)
+        if BANK is not None and rng.random() < BANK_PROB:
+            xy, mask = bank_noise(rng, xy, mask)
+        xy, mask = flip(rng, xy, mask)
     return features(xy, mask), k
 
 
@@ -212,6 +242,11 @@ def train_epoch(model, opt, X, y, device, batch=256):
 
 
 def main(args):
+    global BANK, BANK_PROB
+    BANK_PROB = args.bank_prob
+    BANK = load_bank() if args.bank else None
+    if BANK is not None:
+        print(f"[seq] 실측 노이즈 구간 {len(BANK['segs'])}개, 적용 비율 {BANK_PROB}")
     global USE_BODY
     USE_BODY = not args.no_body
     global USE_FLOOR
@@ -251,4 +286,6 @@ if __name__ == "__main__":
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--no-body", action="store_true")
     parser.add_argument("--floor", action="store_true")
+    parser.add_argument("--bank", action="store_true", help="실측 저해상도 관절 노이즈 증강 (runs/seq/kpt_noise.npz)")
+    parser.add_argument("--bank-prob", type=float, default=BANK_PROB, help="실측 노이즈를 더할 샘플 비율")
     main(parser.parse_args())
