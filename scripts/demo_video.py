@@ -4,6 +4,7 @@
   - 낙상 근거(falling+fallen) >= 0.5 x floor 근거 → FALL DETECTED (빨강)
   - 그 외 → PERSON ON FLOOR (주황, 스스로 바닥에 앉거나 누움)
 """
+import os
 import argparse
 from collections import deque
 
@@ -16,7 +17,7 @@ from sim3d import paths
 from sim3d.fall_model import Ensemble, load_model
 from sim3d.kpt_seq import features, frames_needed, resample
 
-POSE = "yolo11s-pose.pt"
+POSE = os.environ.get("POSE", "yolo11s-pose.pt")   # 검출기 교체용
 WEIGHTS = ",".join(str(paths.ROOT / "runs" / "seq" / f"floor_s{s}" / "best.pt") for s in (1, 2, 3))
 OUT_DIR = paths.ROOT / "runs" / "demo"
 KPT_CONF = 0.3

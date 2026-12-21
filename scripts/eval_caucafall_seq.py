@@ -1,5 +1,6 @@
 import argparse
 import os
+from pathlib import Path
 import shutil
 
 import cv2
@@ -12,13 +13,14 @@ from sim3d import paths
 from sim3d.fall_model import load_model
 from sim3d.kpt_seq import TARGET_FPS, features, frames_needed, resample
 
+POSE = os.environ.get("POSE", "yolo11s-pose.pt")   # 예: runs/pose/det_mix1/weights/best.pt
+POSE_TAG = "" if POSE == "yolo11s-pose.pt" else "_" + Path(POSE).parent.parent.name
 DEGRADE = os.environ.get("DEGRADE")   # 예: "240" → 세로 240px로 줄였다 키운 열화 영상 실험 (캐시 분리)
 JPEG_QUALITY = 60
 SR = os.environ.get("SR")   # 예: "x4v3" → 단순 확대 대신 고해상도 변환 (DEGRADE와 함께)
 _SR_MODEL = []
 TMP = paths.ROOT / "runs" / "eval" / "degrade_tmp"
-CACHE = paths.ROOT / "runs" / "eval" / ("cauca_kpts" + (f"_{DEGRADE}" if DEGRADE else "") + (f"_sr{SR}" if SR else ""))
-POSE = "yolo11s-pose.pt"
+CACHE = paths.ROOT / "runs" / "eval" / ("cauca_kpts" + POSE_TAG + (f"_{DEGRADE}" if DEGRADE else "") + (f"_sr{SR}" if SR else ""))
 KPT_CONF = 0.3
 ALARM_CLASSES = [2]   # fallen만 경보에 사용 (falling은 일상 동작에서도 자주 나옴)
 ALARM_SEC = 0.75   # fallen이 0.75초 이어지면 경보 (CAUCAFall 20fps에서 15프레임)

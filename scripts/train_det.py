@@ -16,10 +16,11 @@ IMGSZ = 640
 BATCH = 16
 
 
-def train(name, epochs):
+def train(name, epochs, lr0=LR0, warmup=1, freeze=FREEZE):
     YOLO(dv.POSE).train(
         data=str(DATA), epochs=epochs, imgsz=IMGSZ, batch=BATCH,
-        optimizer="AdamW", lr0=LR0, lrf=0.1, warmup_epochs=1, freeze=FREEZE,
+        optimizer="AdamW", lr0=lr0, lrf=0.1, warmup_epochs=warmup, warmup_bias_lr=0.0 if warmup == 0 else 0.1,
+        freeze=freeze or None,
         close_mosaic=3, workers=8, seed=0, project=str(PROJECT), name=name, exist_ok=False)
 
 
@@ -27,5 +28,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--name", default="det_mix1")
     parser.add_argument("--epochs", type=int, default=EPOCHS)
+    parser.add_argument("--lr0", type=float, default=LR0)
+    parser.add_argument("--freeze", type=int, default=FREEZE, help="앞에서부터 고정할 층 수 (0=전부 학습)")
+    parser.add_argument("--warmup", type=float, default=1, help="0이면 워밍업 없음(bias 학습률 0.1 문제 회피)")
     a = parser.parse_args()
-    train(a.name, a.epochs)
+    train(a.name, a.epochs, a.lr0, a.warmup, a.freeze)
