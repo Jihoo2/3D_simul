@@ -11,6 +11,7 @@ from sim3d.fall_model import Ensemble
 DOWN = (2, 3)
 PRE_SEC, POST_SEC = 0.5, 1.0   # 바닥 도착 0.5초 전 ~ 1초 후로 판정 (내려오는 순간의 속도가 핵심)
 ALPHA = 0.5                     # 낙상 근거가 floor 근거의 0.5배만 넘어도 낙상 (미검출 우선)
+FALL_MAX_SEC = 0.0              # 넘어지는 동작은 1초 안에 끝난다: falling이 더 길면 이미 바닥으로 본다 (0=끔)
 
 
 def frame_probs(model, feats, device):
@@ -29,6 +30,14 @@ def runs(flags):
             start = None
 
 
+def stuck_falling(cls, limit):
+    out, n = np.zeros(len(cls), bool), 0
+    for i, c in enumerate(cls):
+        n = n + 1 if c == 1 else 0
+        out[i] = limit > 0 and n > limit
+    return out
+
+
 def judge(p, start, fps):
     seg = p[max(0, start - round(PRE_SEC * fps)):start + round(POST_SEC * fps)]
     return "fall" if seg[:, 1].sum() + seg[:, 2].sum() >= ALPHA * seg[:, 3].sum() else "floor"
@@ -38,13 +47,15 @@ def video_events(model, folder, device):
     d, fps = np.load(seq.cache_path(folder)), seq.video_fps(folder)
     p = frame_probs(model, seq.windows(d["xy"], d["conf"] >= seq.KPT_CONF, fps), device)
     p[d["conf"].sum(1) == 0] = np.eye(p.shape[1])[0]
-    down = np.isin(p.argmax(1), DOWN)
+    cls = p.argmax(1)
+    down = np.isin(cls, DOWN) | stuck_falling(cls, round(FALL_MAX_SEC * fps))
     return {judge(p, s, fps) for s, e in runs(down) if e - s >= seq.alarm_frames(fps)}
 
 
 def main(weights):
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model = seq.load_model(weights, device)
+    print(f"[two] falling 상한 {FALL_MAX_SEC}초 (0=규칙 끔)")
     table = {}
     for folder in base.videos():
         ev = video_events(model, folder, device)
@@ -62,4 +73,6 @@ def main(weights):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) > 2:
+        FALL_MAX_SEC = float(sys.argv[2])
     main(sys.argv[1])

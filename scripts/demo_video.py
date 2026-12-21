@@ -22,7 +22,8 @@ OUT_DIR = paths.ROOT / "runs" / "demo"
 KPT_CONF = 0.3
 ALARM_SEC, PRE_SEC, POST_SEC, ALPHA = 0.75, 0.5, 1.0, 0.5
 DISPLAY_WIN = 9
-NAMES = ["NORMAL", "CAUTION", "DOWN", "DOWN"]
+FALL_MAX_SEC = 0.0   # falling이 이보다 길면 이미 바닥으로 본다 (0=끔)
+NAMES = ["NORMAL", "FALLING", "DOWN", "DOWN"]
 COLORS = [(80, 200, 80), (0, 165, 255), (60, 60, 230), (0, 140, 255)]
 EVENTS = {"fall": ("FALL DETECTED", (40, 40, 220)), "floor": ("PERSON ON FLOOR", (0, 140, 255))}
 SKELETON = [(0, 1), (0, 2), (1, 3), (2, 4), (5, 6), (5, 7), (7, 9), (6, 8), (8, 10),
@@ -67,8 +68,12 @@ def process_frame(frame, pose, model, buffer, fps, device):
 
 
 # ---------- 2단계 경보 ----------
-def is_down(probs):
-    return probs is not None and int(probs.argmax()) in (2, 3)
+def is_down(probs, fall_run=0, fps=30):
+    if probs is None:
+        return False
+    cls = int(probs.argmax())
+    stuck = FALL_MAX_SEC > 0 and fall_run > round(FALL_MAX_SEC * fps)
+    return cls in (2, 3) or (cls == 1 and stuck)
 
 
 def judge(prob_hist, start, fps):

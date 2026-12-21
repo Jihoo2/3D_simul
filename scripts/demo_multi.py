@@ -18,7 +18,7 @@ WAIT_COLOR = (160, 160, 160)
 
 # ---------- 사람별 상태 ----------
 def new_person(fps):
-    return {"buffer": deque(maxlen=frames_needed(fps)), "probs": [], "raw": [], "shown": [], "run": 0, "event": None, "last": 0}
+    return {"buffer": deque(maxlen=frames_needed(fps)), "probs": [], "raw": [], "shown": [], "run": 0, "fall_run": 0, "event": None, "last": 0}
 
 
 def tracked_people(result):
@@ -37,7 +37,8 @@ def update_person(p, xy, conf, model, fps, device, decide_at, frame_no):
         p["shown"].append(None)
         return None
     p["probs"].append(probs)
-    p["run"] = p["run"] + 1 if dv.is_down(probs) else 0
+    p["fall_run"] = p["fall_run"] + 1 if int(probs.argmax()) == 1 else 0
+    p["run"] = p["run"] + 1 if dv.is_down(probs, p["fall_run"], fps) else 0
     new = dv.update_event(p["event"], p["run"], p["probs"], fps, decide_at)
     started = new if new and new != p["event"] else None
     p["event"] = new
