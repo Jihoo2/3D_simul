@@ -13,7 +13,7 @@ def video_classes(model, folder, thr, device):
     d = np.load(seq.cache_path(folder))
     found = d["conf"].sum(1) > 0
     mask = (d["conf"] >= thr) & found[:, None]
-    cls = seq.classify(model, seq.windows(d["xy"], mask), device)[found]
+    cls = seq.classify(model, seq.windows(d["xy"], mask, seq.video_fps(folder)), device)[found]
     return np.bincount(cls, minlength=3), float(mask[found].mean())
 
 

@@ -18,7 +18,7 @@ TILE = (360, 240)
 def video_info(model, folder, device):
     d = np.load(seq.cache_path(folder))
     mask = d["conf"] >= seq.KPT_CONF
-    cls = seq.classify(model, seq.windows(d["xy"], mask), device)
+    cls = seq.classify(model, seq.windows(d["xy"], mask, seq.video_fps(folder)), device)
     cls = np.where(d["conf"].sum(1) > 0, cls, 0)
     return d["xy"], mask, cls
 
@@ -65,7 +65,7 @@ def main():
         imgs = base.frames(folder)
         gt = np.array([base.gt_label(p) for p in imgs])
         xy, mask, cls = video_info(model, folder, device)
-        alarm = base.run_start(cls == 2, seq.ALARM_RUN)
+        alarm = base.run_start(cls == 2, seq.alarm_frames(seq.video_fps(folder)))
         is_fall = folder.name.startswith("Fall")
         if is_fall == (alarm is not None):
             continue

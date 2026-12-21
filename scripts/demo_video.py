@@ -9,13 +9,13 @@ from ultralytics import YOLO
 
 from sim3d import paths
 from sim3d.fall_model import FallGRU
-from sim3d.kpt_seq import T, features
+from sim3d.kpt_seq import features, frames_needed, resample
 
 POSE = "yolo11s-pose.pt"
 WEIGHTS = paths.ROOT / "runs" / "seq" / "exp3_no_furniture_adl" / "best.pt"
 OUT_DIR = paths.ROOT / "runs" / "demo"
 KPT_CONF = 0.3
-ALARM_RUN = 15
+ALARM_SEC = 0.75   # fallen이 0.75초 이어지면 경보
 NAMES = ["NORMAL", "CAUTION", "FALLEN"]
 COLORS = [(80, 200, 80), (0, 165, 255), (60, 60, 230)]
 SKELETON = [(0, 1), (0, 2), (1, 3), (2, 4), (5, 6), (5, 7), (7, 9), (6, 8), (8, 10),
@@ -39,14 +39,14 @@ def best_person(result):
             result.keypoints.conf[i].cpu().numpy())
 
 
-def padded(buffer):
+def padded(buffer, n):
     items = list(buffer)
-    return [items[0]] * (T - len(items)) + items
+    return [items[0]] * (n - len(items)) + items
 
 
-def classify(model, buffer, device):
-    xy = np.stack([b[0] for b in padded(buffer)])
-    mask = np.stack([b[1] for b in padded(buffer)])
+def classify(model, buffer, fps, device):
+    items = padded(buffer, buffer.maxlen)
+    xy, mask = resample(np.stack([b[0] for b in items]), np.stack([b[1] for b in items]), fps)
     with torch.no_grad():
         return int(model(torch.from_numpy(features(xy, mask))[None].to(device)).argmax(1))
 
@@ -104,18 +104,19 @@ def open_source(src):
 def open_writer(cap, name):
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     fps = cap.get(cv2.CAP_PROP_FPS) or 30
+    alarm_run = max(1, round(ALARM_SEC * fps))
     size = (int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)))
     path = OUT_DIR / f"{name}.mp4"
     return cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), fps, size), path
 
 
-def process_frame(frame, pose, model, buffer, device):
+def process_frame(frame, pose, model, buffer, fps, device):
     person = best_person(pose.predict(frame, imgsz=960, conf=0.25, verbose=False)[0])
     if person is None:
         return None, None
     box, xy, conf = person
     buffer.append((xy, conf >= KPT_CONF))
-    return classify(model, buffer, device), (box, xy, conf >= KPT_CONF)
+    return classify(model, buffer, fps, device), (box, xy, conf >= KPT_CONF)
 
 
 def run(src, name):
@@ -123,21 +124,23 @@ def run(src, name):
     pose, model = YOLO(POSE), load_classifier(device)
     cap = open_source(src)
     writer, path = open_writer(cap, name)
-    buffer, history, shown_history, run_len, alarms, frame_no = deque(maxlen=T), [], [], 0, 0, 0
+    fps = cap.get(cv2.CAP_PROP_FPS) or 30
+    alarm_run = max(1, round(ALARM_SEC * fps))
+    buffer, history, shown_history, run_len, alarms, frame_no = deque(maxlen=frames_needed(fps)), [], [], 0, 0, 0
     while True:
         ok, frame = cap.read()
         if not ok:
             break
-        state, person = process_frame(frame, pose, model, buffer, device)
+        state, person = process_frame(frame, pose, model, buffer, fps, device)
         new_run = update_run(run_len, state)
-        alarms += int(new_run == ALARM_RUN)
+        alarms += int(new_run == alarm_run)
         run_len = new_run
         history.append(state)
         shown = shown_state(history) if state is not None else None
         shown_history.append(shown)
         if person:
             draw_person(frame, *person, shown)
-        if run_len >= ALARM_RUN:
+        if run_len >= alarm_run:
             draw_banner(frame)
         draw_status(frame, shown, frame_no, run_len)
         draw_timeline(frame, shown_history)

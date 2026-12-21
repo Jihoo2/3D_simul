@@ -35,3 +35,22 @@ def normalize(xy, mask):
 def features(xy, mask):
     """(T,17,2) 픽셀 좌표 + (T,17) 보임 → (T,51)"""
     return np.concatenate([normalize(xy, mask).reshape(len(xy), -1), mask], -1).astype(np.float32)
+
+
+# ---------- fps 맞추기: 창 기준을 "프레임 수"가 아니라 "시간(1초)"으로 ----------
+TARGET_FPS = 30
+
+
+def frames_needed(fps):
+    """fps 영상에서 최근 1초(30fps 기준 T개 시점)를 덮는 데 필요한 프레임 수"""
+    return int(np.ceil((T - 1) * fps / TARGET_FPS)) + 1
+
+
+def resample(xy, mask, fps):
+    """마지막 프레임 기준 최근 1초를 30fps 시점 T개로 다시 샘플링 (선형 보간)"""
+    n = len(xy)
+    t = np.clip((n - 1) - np.arange(T)[::-1] * fps / TARGET_FPS, 0, n - 1)
+    i0 = np.floor(t).astype(int)
+    i1 = np.minimum(i0 + 1, n - 1)
+    a = (t - i0)[:, None, None]
+    return xy[i0] * (1 - a) + xy[i1] * a, mask[i0] & mask[i1]

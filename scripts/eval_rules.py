@@ -14,7 +14,7 @@ RULES = [("fall 5연속 (기존)", (1, 2), 5)] + [(f"fallen {n}연속", (2,), n)
 def video_classes(model, folder, device):
     d = np.load(seq.cache_path(folder))
     found = d["conf"].sum(1) > 0
-    cls = seq.classify(model, seq.windows(d["xy"], d["conf"] >= seq.KPT_CONF), device)
+    cls = seq.classify(model, seq.windows(d["xy"], d["conf"] >= seq.KPT_CONF, seq.video_fps(folder)), device)
     return np.where(found, cls, 0)
 
 
