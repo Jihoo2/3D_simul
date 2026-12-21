@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>3D_simul 촬영 (IP Webcam)</title>
+<style>
+:root{color-scheme:dark;--bg:#0e1116;--panel:#161a21;--line:#2a313b;--ink:#eef1f5;--dim:#98a2ae;--rec:#ff3b5c;--go:#2fd27a;--hold:#ffc53d}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,"Malgun Gothic","Noto Sans KR",sans-serif}
+button,input{font:inherit;color:inherit}
+main{max-width:1240px;margin:0 auto;padding:16px;display:grid;gap:16px;grid-template-columns:minmax(0,1fr) 300px}
+@media(max-width:900px){main{grid-template-columns:minmax(0,1fr)}}
+h1{font-size:20px;margin:0 0 4px}
+.view{position:relative;background:#000;border-radius:12px;overflow:hidden;aspect-ratio:16/9;display:grid;place-items:center}
+.view img{max-width:100%;max-height:100%;display:block;transition:transform .2s}
+.guide{position:absolute;inset:8% 10%;border:2px dashed rgba(255,255,255,.35);border-radius:6px;pointer-events:none}
+.floor{position:absolute;left:10%;right:10%;bottom:14%;border-top:2px solid rgba(47,210,122,.6);pointer-events:none}
+#big{position:absolute;inset:0;display:grid;place-items:center;font-size:min(22vw,180px);font-weight:800;color:var(--hold);text-shadow:0 4px 24px #000;pointer-events:none}
+#recbadge{position:absolute;top:12px;left:12px;display:none;gap:8px;align-items:center;background:rgba(0,0,0,.6);padding:4px 12px;border-radius:99px;font-weight:700}
+#recbadge i{width:12px;height:12px;border-radius:50%;background:var(--rec);animation:blink 1s infinite}
+@keyframes blink{50%{opacity:.25}}
+aside{display:grid;gap:12px;align-content:start}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;display:grid;gap:10px}
+label{font-size:14px;color:var(--dim);display:grid;gap:4px}
+input{min-height:44px;border-radius:8px;border:1px solid var(--line);background:#0b0e12;padding:0 10px;font-size:16px}
+.btn{min-height:48px;border-radius:10px;border:1px solid var(--line);background:#222831;cursor:pointer;font-weight:700}
+.btn:focus-visible,input:focus-visible{outline:2px solid var(--hold);outline-offset:2px}
+#go{background:var(--rec);border-color:var(--rec);font-size:18px}
+#go.stop{background:#fff;color:#000;border-color:#fff}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.dim{font-size:13px;color:var(--dim)}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+  <section>
+    <h1>3D_simul 촬영</h1>
+    <div class="view">
+      <img id="preview" alt="카메라 미리보기">
+      <div class="guide"></div><div class="floor"></div>
+      <div id="big"></div>
+      <div id="recbadge"><i></i><span id="clock">0.0초</span></div>
+    </div>
+    <p class="dim">영상은 <b>휴대폰에</b> 저장돼요 (IP Webcam 설정 → 녹화 폴더). 회전은 미리보기에만 적용돼요. 저장 영상의 방향은 IP Webcam 앱의 화면 방향 설정을 따라요.</p>
+  </section>
+  <aside>
+    <div class="card">
+      <label>IP Webcam 주소 <input id="base" spellcheck="false"></label>
+      <button class="btn" id="connect" type="button">연결</button>
+      <div class="dim" id="info">연결 안 됨</div>
+    </div>
+    <div class="card">
+      <b>카메라 방향</b>
+      <button class="btn" id="facing" type="button">후면 카메라</button>
+      <button class="btn" id="rot" type="button">미리보기 회전 0°</button>
+    </div>
+    <div class="card">
+      <div class="pair">
+        <label>대기(초) <input id="wait" type="number" min="0" max="30" value="10"></label>
+        <label>녹화(초) <input id="dur" type="number" min="0" max="120" value="0"></label>
+      </div>
+      <div class="dim">녹화 0초 = 중지 버튼을 누를 때까지</div>
+      <button class="btn" id="go" type="button">촬영 시작</button>
+    </div>
+  </aside>
+</main>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const ROTATIONS = [0, 90, 180, 270];
+const ui = { phase: "idle", timers: [], front: false, rotate: 0 };
+
+function remember(k, v) { try { localStorage.setItem("ipcam_" + k, v); } catch {} }
+function recall(k, d) { try { return localStorage.getItem("ipcam_" + k) || d; } catch { return d; } }
+
+function base() { return $("base").value.trim().replace(/\/(video)?$/, ""); }
+
+function send(path) {
+  return fetch(base() + path, { mode: "no-cors", cache: "no-store" });
+}
+
+function beep(freq, ms) {
+  try {
+    ui.audio = ui.audio || new AudioContext();
+    const o = ui.audio.createOscillator(), g = ui.audio.createGain();
+    o.frequency.value = freq; o.connect(g); g.connect(ui.audio.destination);
+    g.gain.value = 0.2; o.start(); o.stop(ui.audio.currentTime + ms / 1000);
+  } catch {}
+}
+
+function later(fn, ms) { ui.timers.push(setTimeout(fn, ms)); }
+function clearTimers() { ui.timers.forEach(clearTimeout); ui.timers = []; }
+
+function connect() {
+  remember("base", $("base").value.trim());
+  $("info").textContent = "연결 중…";
+  $("preview").onload = () => $("info").textContent = "연결됨";
+  $("preview").onerror = () => $("info").textContent = "영상을 못 받았어요. 주소와 같은 와이파이인지 확인하세요.";
+  $("preview").src = base() + "/video?t=" + Date.now();
+}
+
+async function switchFacing() {
+  if (ui.phase !== "idle") return;
+  ui.front = !ui.front;
+  remember("front", ui.front ? "1" : "");
+  showDirection();
+  try { await send(`/settings/ffc?set=${ui.front ? "on" : "off"}`); later(connect, 1500); }
+  catch { $("info").textContent = "카메라 전환 명령을 보내지 못했어요"; }
+}
+
+function rotatePreview() {
+  ui.rotate = ROTATIONS[(ROTATIONS.indexOf(ui.rotate) + 1) % ROTATIONS.length];
+  remember("rotate", ui.rotate);
+  showDirection();
+}
+
+function showDirection() {
+  $("facing").textContent = ui.front ? "전면 카메라 (눌러서 후면으로)" : "후면 카메라 (눌러서 전면으로)";
+  $("rot").textContent = `미리보기 회전 ${ui.rotate}°`;
+  $("preview").style.transform = `rotate(${ui.rotate}deg)`;
+}
+
+function setGo(text, stop) { $("go").textContent = text; $("go").classList.toggle("stop", stop); }
+
+function countdown() {
+  const sec = Math.max(0, +$("wait").value || 0);
+  ui.phase = "countdown"; setGo("취소", true);
+  for (let i = 0; i < sec; i++) later(() => { $("big").textContent = sec - i; beep(660, 120); }, i * 1000);
+  later(startRecording, sec * 1000);
+}
+
+async function startRecording() {
+  $("big").textContent = "";
+  try { await send("/startvideo?force=1&tag=3dsimul"); }
+  catch { $("info").textContent = "녹화 시작 명령을 보내지 못했어요"; return reset(); }
+  ui.phase = "recording"; ui.t0 = performance.now();
+  beep(1040, 300); setGo("중지", true);
+  $("recbadge").style.display = "flex";
+  ui.clock = setInterval(showClock, 100);
+  const dur = Math.max(0, +$("dur").value || 0);
+  if (dur > 0) later(stopRecording, dur * 1000);
+}
+
+function showClock() {
+  const dur = Math.max(0, +$("dur").value || 0);
+  const t = ((performance.now() - ui.t0) / 1000).toFixed(1);
+  $("clock").textContent = t + (dur ? ` / ${dur}초` : "초");
+}
+
+async function stopRecording() {
+  try { await send("/stopvideo?force=1"); beep(880, 200); $("info").textContent = "저장됨 (휴대폰 녹화 폴더)"; }
+  catch { $("info").textContent = "녹화 중지 명령을 보내지 못했어요. 휴대폰에서 직접 멈춰 주세요."; }
+  reset();
+}
+
+function reset() {
+  clearTimers(); clearInterval(ui.clock);
+  $("big").textContent = ""; $("recbadge").style.display = "none";
+  ui.phase = "idle"; setGo("촬영 시작", false);
+}
+
+function onGo() {
+  if (ui.phase === "idle") countdown();
+  else if (ui.phase === "countdown") reset();
+  else stopRecording();
+}
+
+$("base").value = recall("base", "http://192.168.0.10:8080");
+$("wait").value = recall("wait", "10");
+$("dur").value = recall("dur", "0");
+ui.front = recall("front", "") === "1";
+ui.rotate = +recall("rotate", "0") || 0;
+showDirection();
+$("wait").onchange = () => remember("wait", $("wait").value);
+$("dur").onchange = () => remember("dur", $("dur").value);
+$("connect").onclick = connect;
+$("facing").onclick = switchFacing;
+$("rot").onclick = rotatePreview;
+$("go").onclick = onGo;
+document.addEventListener("keydown", e => { if (e.code === "Space" && e.target.tagName !== "INPUT") { e.preventDefault(); onGo(); } });
+}
+</script>
+</body>
+</html>

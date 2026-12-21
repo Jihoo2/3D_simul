@@ -4,7 +4,7 @@ import numpy as np
 RIG_NAME = "Human.rig"
 BONES = ["root", "spine03", "spine01", "head", "upperleg01.L", "upperleg01.R", "lowerleg01.L",
          "lowerleg01.R", "foot.L", "foot.R", "lowerarm01.L", "lowerarm01.R", "wrist.L", "wrist.R"]
-START = 90
+START = 100
 
 
 def positions(rig, scene):

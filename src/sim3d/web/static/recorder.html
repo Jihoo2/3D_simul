@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>3D_simul 촬영</title>
+<style>
+:root{color-scheme:dark;--bg:#0e1116;--panel:#161a21;--line:#2a313b;--ink:#eef1f5;--dim:#98a2ae;--rec:#ff3b5c;--go:#2fd27a;--hold:#ffc53d}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,"Apple SD Gothic Neo","Noto Sans KR",sans-serif}
+button,input{font:inherit;color:inherit}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+main{max-width:1240px;margin:0 auto;padding:16px;display:grid;gap:16px;grid-template-columns:minmax(0,1fr) 300px}
+@media(max-width:900px){main{grid-template-columns:minmax(0,1fr)}}
+h1{font-size:20px;margin:0 0 4px}
+.view{position:relative;background:#000;border-radius:12px;overflow:hidden;aspect-ratio:16/9}
+.view img{width:100%;height:100%;object-fit:contain;display:block}
+.view .guide{position:absolute;inset:8% 10%;border:2px dashed rgba(255,255,255,.35);border-radius:6px;pointer-events:none}
+.view .floor{position:absolute;left:10%;right:10%;bottom:14%;border-top:2px solid rgba(47,210,122,.6);pointer-events:none}
+#big{position:absolute;inset:0;display:grid;place-items:center;font-size:min(22vw,180px);font-weight:800;color:var(--hold);text-shadow:0 4px 24px #000;pointer-events:none}
+#recbadge{position:absolute;top:12px;left:12px;display:none;gap:8px;align-items:center;background:rgba(0,0,0,.6);padding:4px 12px;border-radius:99px;font-weight:700}
+#recbadge i{width:12px;height:12px;border-radius:50%;background:var(--rec);animation:blink 1s infinite}
+@keyframes blink{50%{opacity:.25}}
+#empty{position:absolute;inset:0;display:grid;place-items:center;color:var(--dim);text-align:center;padding:24px}
+aside{display:grid;gap:12px;align-content:start}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;display:grid;gap:10px}
+label{font-size:14px;color:var(--dim);display:grid;gap:4px}
+input{min-height:44px;border-radius:8px;border:1px solid var(--line);background:#0b0e12;padding:0 10px;font-size:16px}
+.btn{min-height:48px;border-radius:10px;border:1px solid var(--line);background:#222831;cursor:pointer;font-weight:700}
+.btn:focus-visible,input:focus-visible{outline:2px solid var(--hold);outline-offset:2px}
+#go{background:var(--rec);border-color:var(--rec);font-size:18px}
+#go.stop{background:#fff;color:#000;border-color:#fff}
+#info,#hint{font-size:13px;color:var(--dim)}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#files{list-style:none;margin:0;padding:0;font-size:14px;display:grid;gap:4px;max-height:280px;overflow:auto}
+#files li{display:flex;justify-content:space-between;gap:8px;padding:4px 0;border-bottom:1px solid var(--line)}
+#files li.new{color:var(--go);font-weight:700}
+#files span{color:var(--dim);flex:none}
+</style>
+<main>
+  <section>
+    <h1>3D_simul 촬영</h1>
+    <div class="view">
+      <img id="preview" alt="카메라 미리보기">
+      <div class="guide"></div><div class="floor"></div>
+      <div id="empty">휴대폰에서 IP Webcam 서버를 켜고<br>오른쪽에서 연결하세요</div>
+      <div id="big"></div>
+      <div id="recbadge"><i></i><span id="clock">0.0초</span></div>
+    </div>
+  </section>
+  <aside>
+    <div class="card">
+      <label>IP Webcam 주소 <input id="url" spellcheck="false"></label>
+      <button class="btn" id="connect" type="button">연결</button>
+      <div id="info">연결 안 됨</div>
+    </div>
+    <div class="card">
+      <b>카메라 방향</b>
+      <button class="btn" id="facing" type="button">후면 카메라</button>
+      <div class="pair">
+        <button class="btn" id="rot" type="button">회전 0°</button>
+        <button class="btn" id="flip" type="button">좌우 반전 끔</button>
+      </div>
+    </div>
+    <div class="card">
+      <div class="pair">
+        <label>대기(초) <input id="wait" type="number" min="0" max="30" value="10"></label>
+        <label>녹화(초) <input id="dur" type="number" min="0" max="120" value="0"></label>
+      </div>
+      <div id="hint">녹화 0초 = 중지 버튼을 누를 때까지</div>
+      <button class="btn" id="go" type="button">촬영 시작</button>
+    </div>
+    <div class="card">
+      <b>저장된 영상 (data/videos)</b>
+      <ul id="files"></ul>
+    </div>
+  </aside>
+</main>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const DEFAULT_URL = "http://192.168.0.10:8080/video";
+const ROTATIONS = [0, 90, 180, 270];
+const ui = { phase: "idle", timers: [], lastFile: "", rotate: 0, flip: false, front: false };
+
+function remember(k, v) { try { localStorage.setItem("rec3d_" + k, v); } catch {} }
+function recall(k, d) { try { return localStorage.getItem("rec3d_" + k) || d; } catch { return d; } }
+
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.detail || r.statusText);
+  return data;
+}
+
+function beep(freq, ms) {
+  try {
+    ui.audio = ui.audio || new AudioContext();
+    const o = ui.audio.createOscillator(), g = ui.audio.createGain();
+    o.frequency.value = freq; o.connect(g); g.connect(ui.audio.destination);
+    g.gain.value = 0.2; o.start(); o.stop(ui.audio.currentTime + ms / 1000);
+  } catch {}
+}
+
+async function switchFacing() {
+  if (ui.phase !== "idle") return;
+  const front = !ui.front;
+  $("facing").textContent = "전환 중…";
+  try {
+    await api("/api/facing", { front });
+    ui.front = front; remember("front", front ? "1" : "");
+  } catch (e) { $("info").textContent = e.message; }
+  showOrientation();
+}
+
+function showOrientation() {
+  $("facing").textContent = ui.front ? "전면 카메라 (눌러서 후면으로)" : "후면 카메라 (눌러서 전면으로)";
+  $("rot").textContent = `회전 ${ui.rotate}°`;
+  $("flip").textContent = `좌우 반전 ${ui.flip ? "켬" : "끔"}`;
+}
+
+async function sendOrientation() {
+  remember("rotate", ui.rotate); remember("flip", ui.flip ? "1" : "");
+  showOrientation();
+  try { await api("/api/orientation", { rotate: ui.rotate, flip: ui.flip }); }
+  catch (e) { $("info").textContent = e.message; }
+}
+
+function rotate() {
+  if (ui.phase !== "idle") return;
+  ui.rotate = ROTATIONS[(ROTATIONS.indexOf(ui.rotate) + 1) % ROTATIONS.length];
+  sendOrientation();
+}
+
+function flip() {
+  if (ui.phase !== "idle") return;
+  ui.flip = !ui.flip;
+  sendOrientation();
+}
+
+async function connect() {
+  const url = $("url").value.trim();
+  remember("url", url);
+  $("info").textContent = "연결 중…";
+  try {
+    await api("/api/camera", { url, rotate: ui.rotate, flip: ui.flip });
+    $("preview").src = "/stream?t=" + Date.now();
+  } catch (e) { $("info").textContent = e.message; }
+}
+
+function later(fn, ms) { ui.timers.push(setTimeout(fn, ms)); }
+function clearTimers() { ui.timers.forEach(clearTimeout); ui.timers = []; }
+
+function setGo(text, stop) {
+  $("go").textContent = text;
+  $("go").classList.toggle("stop", stop);
+}
+
+function countdown() {
+  const sec = Math.max(0, +$("wait").value || 0);
+  ui.phase = "countdown"; setGo("취소", true);
+  for (let i = 0; i < sec; i++) later(() => { $("big").textContent = sec - i; beep(660, 120); }, i * 1000);
+  later(startRecording, sec * 1000);
+}
+
+async function startRecording() {
+  $("big").textContent = "";
+  try {
+    const r = await api("/api/record/start", {});
+    ui.phase = "recording"; ui.lastFile = r.file;
+    beep(1040, 300); setGo("중지", true);
+    const dur = Math.max(0, +$("dur").value || 0);
+    if (dur > 0) later(stopRecording, dur * 1000);
+  } catch (e) { $("info").textContent = e.message; reset(); }
+}
+
+async function stopRecording() {
+  try { const r = await api("/api/record/stop", {}); ui.lastFile = r.file; beep(880, 200); }
+  catch (e) { $("info").textContent = e.message; }
+  reset(); loadFiles();
+}
+
+function reset() {
+  clearTimers(); $("big").textContent = "";
+  ui.phase = "idle"; setGo("촬영 시작", false);
+}
+
+function onGo() {
+  if (ui.phase === "idle") countdown();
+  else if (ui.phase === "countdown") reset();
+  else stopRecording();
+}
+
+async function poll() {
+  try {
+    const s = await api("/api/status");
+    $("empty").style.display = s.connected ? "none" : "grid";
+    if (s.connected) $("info").textContent = `연결됨 · ${s.size}`;
+    $("recbadge").style.display = s.recording ? "flex" : "none";
+    const dur = Math.max(0, +$("dur").value || 0);
+    $("clock").textContent = s.elapsed.toFixed(1) + (dur ? ` / ${dur}초` : "초");
+  } catch {}
+}
+
+async function loadFiles() {
+  try {
+    const files = await api("/api/videos");
+    $("files").innerHTML = "";
+    files.forEach(f => {
+      const li = document.createElement("li");
+      li.className = f.name === ui.lastFile ? "new" : "";
+      li.textContent = f.name;
+      const mb = document.createElement("span"); mb.textContent = f.mb + "MB";
+      li.append(mb); $("files").append(li);
+    });
+  } catch {}
+}
+
+$("url").value = recall("url", DEFAULT_URL);
+$("wait").value = recall("wait", "10");
+$("dur").value = recall("dur", "0");
+ui.rotate = +recall("rotate", "0") || 0;
+ui.flip = recall("flip", "") === "1";
+ui.front = recall("front", "") === "1";
+showOrientation();
+$("wait").onchange = () => remember("wait", $("wait").value);
+$("dur").onchange = () => remember("dur", $("dur").value);
+$("rot").onclick = rotate;
+$("facing").onclick = switchFacing;
+$("flip").onclick = flip;
+$("connect").onclick = connect;
+$("go").onclick = onGo;
+document.addEventListener("keydown", e => { if (e.code === "Space" && e.target.tagName !== "INPUT") { e.preventDefault(); onGo(); } });
+
+setInterval(poll, 300);
+loadFiles();
+}
+</script>
+</body>
+</html>
