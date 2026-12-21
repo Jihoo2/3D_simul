@@ -10,6 +10,7 @@ from ultralytics import YOLO
 
 import demo_video as dv
 from sim3d.fall_model import load_model
+from sim3d.enhance import load_sr, upscale
 from sim3d.kpt_seq import frames_needed
 
 FORGET_SEC = 2.0
@@ -105,9 +106,10 @@ def draw_label(frame, box, pid, p):
 
 
 # ---------- 실행 ----------
-def run(src, name):
+def run(src, name, sr_name=None):
     device = "cuda" if torch.cuda.is_available() else "cpu"
     pose, model = YOLO(dv.POSE), load_model(dv.WEIGHTS, device)
+    sr = load_sr(sr_name, device) if sr_name else None
     cap = dv.open_source(src)
     fps = cap.get(cv2.CAP_PROP_FPS) or 30
     writer, path = dv.open_writer(cap, name, fps)
@@ -117,8 +119,10 @@ def run(src, name):
         ok, frame = cap.read()
         if not ok:
             break
-        result = pose.track(frame, imgsz=960, conf=0.25, persist=True, tracker=TRACKER, verbose=False)[0]
-        found = tracked_people(result)
+        big = upscale(sr, frame) if sr else frame
+        result = pose.track(big, imgsz=960, conf=0.25, persist=True, tracker=TRACKER, verbose=False)[0]
+        k = frame.shape[1] / big.shape[1]
+        found = [(pid, box * k, xy * k, conf) for pid, box, xy, conf in tracked_people(result)]
         active = {f[0] for f in found}
         for pid, box, xy, conf in found:
             p = get_person(people, pid, box, frame_no, fps, active)
@@ -146,5 +150,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("source", help="영상 파일 경로 또는 웹캠 번호(0)")
     parser.add_argument("--name", default="multi")
+    parser.add_argument("--sr", default=None, help="고해상도 변환 모델 (예: x4v3), 없으면 끔")
     a = parser.parse_args()
-    run(a.source, a.name)
+    run(a.source, a.name, a.sr)
