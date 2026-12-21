@@ -33,6 +33,8 @@
 
 ## 재현
     conda activate gvhmr && PYTHONPATH=src python scripts/export_kpts3d.py
-    conda activate yolo && PYTHONPATH=src python scripts/train_seq.py --name exp3_no_furniture_adl
-    PYTHONPATH=src python scripts/eval_caucafall_seq.py
-    PYTHONPATH=src python scripts/eval_rules.py runs/seq/exp3_no_furniture_adl/best.pt
+    conda activate yolo
+    for s in 1 2 3; do PYTHONPATH=src python scripts/train_seq.py --name cmp_nobody_s$s --seed $s --no-body; done
+    PYTHONPATH=src python scripts/eval_caucafall_seq.py            # 기본값 = 시드 3개 앙상블
+    PYTHONPATH=src python scripts/eval_rules.py <가중치들, 쉼표로>  # 경보 규칙 비교
+    PYTHONPATH=src python scripts/demo_video.py <영상 경로> --name <이름>
