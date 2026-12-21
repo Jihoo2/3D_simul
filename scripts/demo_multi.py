@@ -4,6 +4,7 @@ import argparse
 from collections import deque
 
 import cv2
+import numpy as np
 import torch
 from ultralytics import YOLO
 
@@ -14,11 +15,45 @@ from sim3d.kpt_seq import frames_needed
 FORGET_SEC = 2.0
 TRACKER = "bytetrack.yaml"
 WAIT_COLOR = (160, 160, 160)
+STITCH_SEC = 1.0    # 끊긴 지 이 시간 안에
+STITCH_DIST = 1.0   # 마지막 박스 대각선 길이 안에서 새 ID가 나타나면 같은 사람으로 이어 붙인다
 
 
 # ---------- 사람별 상태 ----------
 def new_person(fps):
-    return {"buffer": deque(maxlen=frames_needed(fps)), "probs": [], "raw": [], "shown": [], "run": 0, "fall_run": 0, "event": None, "last": 0}
+    return {"buffer": deque(maxlen=frames_needed(fps)), "probs": [], "raw": [], "shown": [], "run": 0, "fall_run": 0, "label": None, "box": None, "event": None, "last": 0}
+
+
+def box_center(box):
+    return np.array([(box[0] + box[2]) / 2, (box[1] + box[3]) / 2])
+
+
+def box_diag(box):
+    return float(np.hypot(box[2] - box[0], box[3] - box[1]))
+
+
+def find_lost(people, box, frame_no, fps, active):
+    limit, best, best_d = round(STITCH_SEC * fps), None, None
+    for pid, p in people.items():
+        if pid in active or p["box"] is None or not 0 < frame_no - p["last"] <= limit:
+            continue
+        d = float(np.linalg.norm(box_center(box) - box_center(p["box"])))
+        if d <= STITCH_DIST * box_diag(p["box"]) and (best_d is None or d < best_d):
+            best, best_d = pid, d
+    return best
+
+
+def get_person(people, pid, box, frame_no, fps, active):
+    if pid in people:
+        return people[pid]
+    old = find_lost(people, box, frame_no, fps, active)
+    if old is not None:
+        print(f"[stitch] 프레임 {frame_no}: ID {pid} → 기존 ID {people[old]['label']}로 이어 붙임")
+        people[pid] = people.pop(old)
+    else:
+        people[pid] = new_person(fps)
+        people[pid]["label"] = pid
+    return people[pid]
 
 
 def tracked_people(result):
@@ -83,15 +118,18 @@ def run(src, name):
         if not ok:
             break
         result = pose.track(frame, imgsz=960, conf=0.25, persist=True, tracker=TRACKER, verbose=False)[0]
-        for pid, box, xy, conf in tracked_people(result):
-            p = people.setdefault(pid, new_person(fps))
-            ids_seen.add(pid)
+        found = tracked_people(result)
+        active = {f[0] for f in found}
+        for pid, box, xy, conf in found:
+            p = get_person(people, pid, box, frame_no, fps, active)
+            p["box"] = box
+            ids_seen.add(p["label"])
             started = update_person(p, xy, conf, model, fps, device, decide_at, frame_no)
             if started:
                 counts[started] += 1
             if p["shown"][-1] is not None:
                 dv.draw_person(frame, box, xy, conf >= dv.KPT_CONF, p["shown"][-1])
-            draw_label(frame, box, pid, p)
+            draw_label(frame, box, p["label"], p)
         forget_old(people, frame_no, fps)
         event = worst_event(people)
         if event:
