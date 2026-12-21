@@ -48,3 +48,9 @@
 - Real-ESRGAN `realesr-general-x4v3.pth` — https://github.com/xinntao/Real-ESRGAN (BSD-3-Clause). 가중치는 `models/sr/`에 로컬 보관, 저장소에 올리지 않음
 - spandrel (MIT) — https://github.com/chaiNNer-org/spandrel : 가중치 로더
 - 용도: 저해상도 입력을 키워서 검출기에 넘기는 선택 부품 (`src/sim3d/enhance.py`)
+
+## COCO 2017 사람 관절 (검출기 재학습, 망각 방지용)
+- 이미지: https://cocodataset.org (train2017, val2017) — Flickr 이용 조건, 재배포하지 않음
+- 라벨: COCO annotations CC BY 4.0 / YOLO 형식 변환본 `coco2017labels-pose.zip` (Ultralytics assets)
+- 위치: `data/datasets/coco-pose/` (로컬 전용, 저장소에 올리지 않음)
+- 회선 속도 문제로 zip 전체 대신 무작위 일부만 개별 다운로드: train 20,000 / val 1,000 (`scripts/fetch_coco_subset.py`, 시드 0)
