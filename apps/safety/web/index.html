@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>3D_simul 쓰러짐 모니터링</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">3D_simul 쓰러짐 모니터링</div>
+  <nav class="tabs" aria-label="화면 탭">
+    <button class="tab on" data-tab="monitor">모니터링</button>
+    <button class="tab" data-tab="alarms">경보 기록</button>
+    <button class="tab" data-tab="sources">입력·설정</button>
+  </nav>
+  <div class="grow"></div>
+  <div class="seg" role="group" aria-label="고해상도 변환">
+    <span class="muted">고해상도 변환</span>
+    <button data-sr="auto">자동</button><button data-sr="x4v3">켬</button><button data-sr="off">끔</button>
+  </div>
+  <div id="status" class="pill">대기 중</div>
+</header>
+
+<main>
+<section id="tab-monitor" class="pane">
+  <div class="cols">
+    <div class="main-col">
+      <div class="card">
+        <div class="card-head"><b id="src-name">입력 없음</b><span class="grow"></span>
+          <span class="chip mono" id="chip-res">-</span><span class="chip mono" id="chip-fps">- fps</span></div>
+        <div class="video-wrap">
+          <img id="video" alt="분석 화면" hidden>
+          <div id="video-empty" class="empty">입력·설정 탭에서 입력을 고르고 분석을 시작하세요</div>
+          <div id="banner" class="banner" role="alert" hidden><b id="banner-text"></b><span class="grow"></span><button id="banner-ack">확인</button></div>
+        </div>
+      </div>
+      <div class="tiles">
+        <div class="tile"><span>처리 속도</span><b class="mono" id="t-fps">-</b></div>
+        <div class="tile"><span>프레임 처리</span><b class="mono" id="t-lat">-</b></div>
+        <div class="tile"><span>사람</span><b class="mono" id="t-people">-</b></div>
+        <div class="tile"><span>고해상도 변환</span><b id="t-sr">-</b></div>
+      </div>
+      <p id="fps-warn" class="warn" hidden>고해상도 변환 때문에 처리 속도가 낮아요. 경보 판단은 계속되지만 화면이 끊겨 보일 수 있어요.</p>
+    </div>
+    <div class="side-col">
+      <div class="card"><div class="card-head"><b>3D 캐릭터</b><span class="grow"></span><span class="muted small">S5에서 연결</span></div>
+        <div class="placeholder">Three.js 캐릭터 자리</div></div>
+      <div class="card"><div class="card-head"><b>사람별 상태</b></div><ul id="people" class="list"><li class="muted">분석 전</li></ul></div>
+      <div class="card"><div class="card-head"><b>최근 경보</b><span class="grow"></span><button class="link" data-tab="alarms">전체 보기</button></div>
+        <ul id="recent" class="list"></ul></div>
+    </div>
+  </div>
+</section>
+
+<section id="tab-alarms" class="pane" hidden>
+  <div class="tiles">
+    <div class="tile"><span>낙상</span><b class="mono red" id="s-fall">0</b></div>
+    <div class="tile"><span>바닥 체류</span><b class="mono amber" id="s-floor">0</b></div>
+    <div class="tile"><span>판정 대기</span><b class="mono" id="s-pending">0</b></div>
+    <div class="tile"><span>현장 정밀도 (정탐 / 판정)</span><b class="mono" id="s-prec">-</b></div>
+  </div>
+  <div class="filters">
+    <label>등급<select id="f-level"><option value="">전체</option><option value="fall">낙상</option><option value="floor">바닥 체류</option></select></label>
+    <label>판정<select id="f-verdict"><option value="">전체</option><option value="pending">판정 대기</option><option value="tp">정탐</option><option value="fp">오탐</option></select></label>
+  </div>
+  <div class="cols">
+    <div class="main-col table-box">
+      <table class="t"><thead><tr><th scope="col">#</th><th scope="col">시각</th><th scope="col">입력</th><th scope="col">사람</th>
+        <th scope="col">등급</th><th scope="col">바닥 지속</th><th scope="col">확인</th><th scope="col">판정</th></tr></thead>
+        <tbody id="rows"></tbody></table>
+    </div>
+    <aside class="side-col card" id="detail" aria-label="선택한 경보"><p class="muted pad">표에서 경보를 고르세요</p></aside>
+  </div>
+</section>
+
+<section id="tab-sources" class="pane" hidden>
+  <h1>입력 선택</h1>
+  <div class="src-grid">
+    <div class="card src" data-kind="webcam"><b>웹캠</b>
+      <p class="muted small">서버 PC에 연결된 카메라 (WSL은 기본적으로 USB 웹캠을 못 봐요)</p>
+      <label>장치 번호<input id="in-webcam" value="0"></label><button data-use="webcam">이 입력 사용</button></div>
+    <div class="card src" data-kind="ip"><b>IP 카메라</b>
+      <p class="muted small">같은 네트워크의 카메라 주소</p>
+      <label>스트림 주소<input id="in-ip" class="mono" placeholder="rtsp://192.168.0.10:554/stream"></label><button data-use="ip">이 입력 사용</button></div>
+    <div class="card src" data-kind="file"><b>동영상 파일</b>
+      <p class="muted small">mp4 · avi · mov · mkv — 끝까지 분석하고 멈춰요</p>
+      <label>파일<input id="in-file" type="file" accept=".mp4,.avi,.mov,.mkv"></label><button data-use="file">올리고 사용</button></div>
+  </div>
+  <p id="src-msg" class="muted"></p>
+  <div class="actions"><button id="btn-stop" class="ghost">정지</button><button id="btn-start" class="primary">분석 시작</button></div>
+</section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

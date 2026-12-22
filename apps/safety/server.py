@@ -5,7 +5,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, File, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from apps.safety import db
@@ -17,6 +18,7 @@ from apps.safety.sources import probe, save_upload
 from apps.safety.worker import Worker
 
 LIVE_HTML = Path(__file__).with_name("live.html")
+WEB_DIR = Path(__file__).with_name("web")
 SEND_INTERVAL = 0.02
 worker = Worker()
 
@@ -185,3 +187,16 @@ def clip(alarm_id: int):
     if not alarm["clip"] or not path.is_file():
         raise HTTPException(404, "클립이 없거나 아직 녹화 중이에요 (경보 후 약 5초)")
     return FileResponse(path, media_type="video/mp4")
+
+
+@app.get("/api/alarms/{alarm_id}")
+def alarm(alarm_id: int):
+    return existing_alarm(alarm_id)
+
+
+@app.get("/")
+def home():
+    return RedirectResponse("/app/")
+
+
+app.mount("/app", StaticFiles(directory=WEB_DIR, html=True), name="web")   # 화면 (마지막에 등록)
