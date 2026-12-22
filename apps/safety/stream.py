@@ -20,11 +20,16 @@ def encode_jpeg(img):
     return base64.b64encode(buf).decode()
 
 
-def person_info(p, box, xy, mask):
+def person_info(p, box, xy, mask, lifted=None):
     state = p["shown"][-1]
-    return {"id": p["label"], "state": NAMES[state] if state is not None else "WAIT", "event": p["event"],
+    info = {"id": p["label"], "state": NAMES[state] if state is not None else "WAIT", "event": p["event"],
             "box": [round(float(v), 1) for v in box],
             "kpts": [[round(float(x), 1), round(float(y), 1), bool(m)] for (x, y), m in zip(xy, mask)]}
+    if lifted is not None:
+        joints, hip_h = lifted
+        info["kpts3d"] = [[round(float(v), 3) for v in j] for j in joints]
+        info["hip_h"] = round(hip_h, 3)
+    return info
 
 
 def frame_message(img, infos, fps, latency_ms, sr_name):

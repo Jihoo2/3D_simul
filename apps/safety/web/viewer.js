@@ -61,15 +61,20 @@ function toWorld(p) {
   return p.kpts.map(([x, y]) => new THREE.Vector3((x - cx) * scale, (bottom - y) * scale, 0));
 }
 
+function from3d(p) {
+  // 3D 변환기 결과: 골반 기준 3D 관절(m)을 골반 높이만큼 띄워 바닥에 맞춘다
+  return p.kpts3d.map(([x, y, z]) => new THREE.Vector3(x, y + p.hip_h, z));
+}
+
 function update(people) {
   const p = people.length ? pickPerson(people) : null;
-  document.getElementById("char-id").textContent = p ? `ID ${p.id} · ${p.state}` : "사람 없음";
+  document.getElementById("char-id").textContent = p ? `ID ${p.id} · ${p.state}${p.kpts3d ? " · 3D" : ""}` : "사람 없음";
   if (!p) {
     visible.fill(false);
     return;
   }
-  toWorld(p).forEach((v, i) => targets[i].copy(v));
-  visible = p.kpts.map((k) => k[2]);
+  (p.kpts3d ? from3d(p) : toWorld(p)).forEach((v, i) => targets[i].copy(v));
+  visible = p.kpts3d ? new Array(17).fill(true) : p.kpts.map((k) => k[2]);
   boneMat.color.setHex(STATE_COLOR[p.state] ?? STATE_COLOR.WAIT);
 }
 

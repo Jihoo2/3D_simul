@@ -20,6 +20,7 @@ from fallguard.draw import draw_banner, draw_label, draw_person
 from fallguard.model import load_model
 from fallguard.person import new_person, update_person, worst_event
 from sim3d.enhance import load_sr, resolve_sr, upscale
+from sim3d.lift import LIFT_WEIGHTS, lift_person, load_lifter
 from sim3d.pose import KPT_CONF, POSE, tracked_people
 from sim3d.track import TRACKER, forget_old, get_person
 from sim3d.video_io import open_source
@@ -89,7 +90,7 @@ class Worker:
         time.sleep(RECONNECT_SEC)
         return open_source(source_path(source["kind"], source["value"]))
 
-    def process(self, frame, frame_no, fps, pose, model, device, people, source):
+    def process(self, frame, frame_no, fps, pose, model, lifter, device, people, source):
         sr_name = resolve_sr(SETTINGS["sr_mode"], frame.shape[0])
         sr = cached_sr(sr_name, device) if sr_name else None
         big = upscale(sr, frame) if sr else frame
@@ -110,7 +111,7 @@ class Worker:
             if p["shown"][-1] is not None:
                 draw_person(img, box * s, xy * s, mask, p["shown"][-1])
             draw_label(img, box * s, p["label"], p)
-            infos.append(person_info(p, box * s, xy * s, mask))
+            infos.append(person_info(p, box * s, xy * s, mask, lift_person(lifter, p["buffer"], device)))
         forget_old(people, frame_no, fps)
         event = worst_event(people)
         if event:
@@ -124,7 +125,7 @@ class Worker:
 
     def run(self, source):
         device = "cuda" if torch.cuda.is_available() else "cpu"
-        pose, model = YOLO(POSE), load_model(WEIGHTS, device)
+        pose, model, lifter = YOLO(POSE), load_model(WEIGHTS, device), load_lifter(LIFT_WEIGHTS, device)
         cap = open_source(source_path(source["kind"], source["value"]))
         fps = cap.get(cv2.CAP_PROP_FPS) or 30
         people, frame_no, rate = {}, 0, fps
@@ -138,7 +139,7 @@ class Worker:
                 continue
             self.status["error"] = None
             t0 = time.time()
-            img, infos, sr_name = self.process(frame, frame_no, fps, pose, model, device, people, source)
+            img, infos, sr_name = self.process(frame, frame_no, fps, pose, model, lifter, device, people, source)
             elapsed = time.time() - t0
             rate = 0.9 * rate + 0.1 / max(elapsed, 1e-3)
             self.publish(frame_message(img, infos, rate, elapsed * 1000, sr_name))
