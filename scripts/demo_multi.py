@@ -6,7 +6,7 @@ import cv2
 import torch
 from ultralytics import YOLO
 
-from fallguard.alarm import ALARM_SEC, POST_SEC
+from fallguard.alarm import ALARM_SEC, POST_SEC, flush_alarm
 from fallguard.classify import WEIGHTS
 from fallguard.draw import WAIT_COLOR, draw_banner, draw_label, draw_person  # noqa: F401
 from fallguard.model import load_model
@@ -57,6 +57,9 @@ def run(src, name, sr_name=None):
             draw_sr_badge(frame, sr_name)
         writer.write(frame)
         frame_no += 1
+    for p in people.values():
+        for ev in flush_alarm(p["alarm"], p["probs"], fps):
+            counts[ev] += 1
     cap.release()
     writer.release()
     print(f"[multi] {name}: {frame_no}프레임, 사람 ID {len(ids_seen)}개, 낙상 {counts['fall']}회, "

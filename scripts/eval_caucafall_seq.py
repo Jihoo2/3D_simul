@@ -13,7 +13,7 @@ from sim3d import paths
 from fallguard.model import load_model
 from sim3d.kpt_seq import TARGET_FPS, features, frames_needed, resample
 
-POSE = os.environ.get("POSE", "yolo11s-pose.pt")   # 예: runs/pose/det_mix1/weights/best.pt
+from sim3d.pose import POSE   # 검출기: 환경변수 POSE로 교체 (sim3d.pose)
 POSE_TAG = "" if POSE == "yolo11s-pose.pt" else "_" + Path(POSE).parent.parent.name
 DEGRADE = os.environ.get("DEGRADE")   # 예: "240" → 세로 240px로 줄였다 키운 열화 영상 실험 (캐시 분리)
 JPEG_QUALITY = 60

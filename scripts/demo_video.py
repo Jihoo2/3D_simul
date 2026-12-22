@@ -8,7 +8,7 @@ import numpy as np
 import torch
 from ultralytics import YOLO
 
-from fallguard.alarm import ALARM_SEC, FALL_MAX_SEC, POST_SEC, is_down, shown_state, update_event  # noqa: F401
+from fallguard.alarm import ALARM_SEC, FALL_MAX_SEC, POST_SEC, flush_alarm, is_down, new_alarm, shown_state, step_alarm  # noqa: F401
 from fallguard.classify import MIN_VISIBLE, WEIGHTS, class_probs, ready  # noqa: F401
 from fallguard.draw import COLORS, NAMES, draw_banner, draw_person, draw_status, draw_timeline  # noqa: F401
 from fallguard.model import load_model
@@ -33,7 +33,7 @@ def run(src, name):
     cap = open_source(src)
     fps = cap.get(cv2.CAP_PROP_FPS) or 30
     writer, path = open_writer(cap, name, fps)
-    decide_at = max(round(ALARM_SEC * fps), round(POST_SEC * fps))
+    alarm = new_alarm()
     buffer, prob_hist, raw_hist, shown_hist = deque(maxlen=frames_needed(fps)), [], [], []
     run_len, event, counts, frame_no = 0, None, {"fall": 0, "floor": 0}, 0
     while True:
@@ -43,10 +43,10 @@ def run(src, name):
         probs, person = process_frame(frame, pose, model, buffer, fps, device)
         prob_hist.append(probs if probs is not None else np.eye(4)[0])
         run_len = run_len + 1 if is_down(probs) else 0
-        new_event = update_event(event, run_len, prob_hist, fps, decide_at)
-        if new_event and new_event != event:
-            counts[new_event] += 1
-        event = new_event
+        started = step_alarm(alarm, run_len, prob_hist, fps)
+        if started:
+            counts[started] += 1
+        event = alarm["event"]
         state = int(probs.argmax()) if probs is not None else None
         raw_hist.append(state)
         shown_hist.append(shown_state(raw_hist) if state is not None else None)
@@ -58,6 +58,8 @@ def run(src, name):
         draw_timeline(frame, shown_hist)
         writer.write(frame)
         frame_no += 1
+    for ev in flush_alarm(alarm, prob_hist, fps):
+        counts[ev] += 1
     cap.release()
     writer.release()
     print(f"[demo] {name}: {frame_no}프레임, 낙상 {counts['fall']}회, 바닥 체류 {counts['floor']}회 → {path}")

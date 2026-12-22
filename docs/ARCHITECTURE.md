@@ -25,7 +25,7 @@
 |---|---|---|
 | `model.py` | GRU 분류기, 시드 앙상블 | `FallGRU`, `Ensemble`, `load_model` |
 | `classify.py` | 관절 1초 버퍼 → 상태 확률(normal/falling/fallen/floor), 판단 보류 | `class_probs`, `ready`, `WEIGHTS` |
-| `alarm.py` | 2단계 경보(바닥 0.75초 → 도착 전후 1.5초로 낙상/바닥 체류) | `is_down`, `judge`, `update_event`, `shown_state` |
+| `alarm.py` | 2단계 경보(바닥 0.75초 → 도착 전후 1.5초로 낙상/바닥 체류) | `is_down`, `judge`, `step_alarm`, `flush_alarm`, `replay_events`, `shown_state` |
 | `person.py` | 추적 기록에 경보 필드를 붙이고 프레임마다 갱신 | `new_person`, `update_person`, `worst_event` |
 | `draw.py` | 상태 색·이름, 경보 배너, 상태 띠, 라벨 | `draw_person`, `draw_banner`, `draw_label` |
 
@@ -34,9 +34,8 @@
 2. `enhance.resolve_sr` → 저해상도면 `upscale`
 3. YOLO `track` → `pose.tracked_people` (좌표를 원본 크기로 되돌림)
 4. `track.get_person` → 사람 기록 (끊긴 ID는 이어 붙임)
-5. `fallguard.person.update_person` → `classify.class_probs` → `alarm.update_event`
+5. `fallguard.person.update_person` → `classify.class_probs` → `alarm.step_alarm`
 6. `fallguard.draw` → 화면, `track.forget_old`
 
 ## 알려진 정리 과제
-- `scripts/eval_two_level.py`는 판정(`judge`)을 따로 구현하고 있음 → `fallguard.alarm`으로 통일 예정
-- `scripts/eval_caucafall_seq.py`의 `POSE`도 `sim3d.pose`로 통일 예정
+- 평가(`eval_two_level.py`의 `[two-rt]`)와 앱이 같은 `fallguard.alarm` 함수를 씀. `[two]`(오프라인 규칙)는 비교용으로 남김
