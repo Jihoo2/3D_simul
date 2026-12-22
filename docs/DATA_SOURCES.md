@@ -59,3 +59,13 @@
 - 제작: Blender MPFB 2 (MakeHuman) 기본 사람 + 기본 리그(Human.rig), A포즈 휴지 자세, 애니메이션 없음
 - 라이선스: MakeHuman/MPFB 기본 에셋(메시·리그)은 CC0 — 출력 모델 자유 사용 가능 (MPFB 프로그램 자체는 GPL)
 - 내보내기: glTF Binary, 메시 + 아마추어만, 스킨 뼈 137개, 약 0.9MB
+
+## CMU Graphics Lab Motion Capture Database (GRU 학습 보강: 낮은 일상 자세)
+- 출처: http://mocap.cs.cmu.edu — "The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217."
+- BVH 변환본: Bruce Hahne(cgspeed) 변환, GitHub 사본 https://github.com/sfd158/cmu-mocap (sparse checkout으로 48개만 받음)
+- 사용 조건: CMU는 원본 사용에 제한을 두지 않음, 변환자도 추가 제한 없음(READMEFIRST). 상업 제품 포함 가능, 데이터 자체 재판매 금지
+- 위치: data/datasets/cmu_mocap/ (로컬 전용, 저장소에 올리지 않음) → scripts/import_bvh.py → outputs/cmu_adl_<번호>/kpts3d.npz
+- 사용 동작 48개: 줍기(02_06, 26_09~11, 64_26~30, 69_68~75, 115_06~09), 쪼그리기·무릎(13_29·30, 14_06·14, 22_14, 23_14, 23_03, 86_02·08, 136_09·10),
+  뛰기(49_02·03, 75_13·14, 13_39~42, 16_01·02), 바닥에서 일어나기(111_06~08, 139_16~18)
+- 변환: 첫 프레임 T포즈 제거(cgspeed 규칙), 서 있을 때 골반 0.88m로 크기 맞춤, y-up → z-up, 120 → 30fps, 코·눈·귀는 머리 뼈 방향으로 생성
+- 라벨: 골반 0.30m 미만 프레임은 바닥(floor), 나머지 정상. CAUCAFall·최종 시험셋과 사람·장소가 다른 별개 데이터

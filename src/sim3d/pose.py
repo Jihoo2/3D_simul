@@ -26,7 +26,12 @@ import os as _os  # noqa: E402
 import cv2 as _cv2  # noqa: E402
 import numpy as _np  # noqa: E402
 
-ROTATE = _os.environ.get("ROTATE", "0") == "1"
+ROTATE = _os.environ.get("ROTATE", "auto")   # 0 끔 / 1 항상 / auto 고해상도 변환이 켜질 때만 (RESULTS 20)
+
+
+def rotate_on(sr_name):
+    """회전 재검출을 쓸지: ROTATE=1이면 항상, auto면 저해상도 입력(변환이 켜진 영상)에서만."""
+    return ROTATE == "1" or (ROTATE == "auto" and bool(sr_name))
 ROTATIONS = (_cv2.ROTATE_180, _cv2.ROTATE_90_CLOCKWISE, _cv2.ROTATE_90_COUNTERCLOCKWISE)
 ROT_MIN_KPTS = 5   # 회전 검출로 인정할 최소 관절 수
 
@@ -61,7 +66,7 @@ def rotated_person(model, img, imgsz=960, conf=0.25):
     return None if best is None else best[1:]
 
 
-ROT_DIST = float(_os.environ.get("ROT_DIST", "1.0"))   # [A 위치 제한] 놓친 박스 대각선의 몇 배 안에서만 인정
+ROT_DIST = float(_os.environ.get("ROT_DIST", "0"))   # [A 위치 제한] 대각선의 몇 배 안에서만 인정. 0이면 끔(기본, RESULTS 19: 효과 없음)
 
 
 def near_box(box, ref, k=ROT_DIST):
@@ -74,6 +79,6 @@ def rescue_lost(model, img, pid, ref=None):
     """놓친 사람(pid)을 회전 검출로 다시 찾는다. ref(놓친 위치의 박스, img 좌표)가 있으면 그 근처만 인정.
     찾으면 tracked_people과 같은 형식 [(pid, box, xy, conf)], 아니면 []."""
     hit = rotated_person(model, img)
-    if hit is None or (ref is not None and not near_box(hit[0], _np.asarray(ref, float))):
+    if hit is None or (ref is not None and ROT_DIST > 0 and not near_box(hit[0], _np.asarray(ref, float))):
         return []
     return [(pid, *hit)]

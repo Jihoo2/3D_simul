@@ -17,7 +17,7 @@ from fallguard.classify import WEIGHTS
 from fallguard.model import load_model
 from fallguard.person import FILL_GAPS, new_person, tick_missing, update_person
 from sim3d.enhance import load_sr, resolve_sr, upscale
-from sim3d.pose import POSE, ROTATE, rescue_lost, tracked_people
+from sim3d.pose import POSE, rescue_lost, rotate_on, tracked_people
 from fallguard.person import ROT_STATE, is_falling
 from sim3d.track import TRACKER, forget_old, get_person, lost_pid
 
@@ -56,7 +56,7 @@ def video_events(folder, model, device, sr_mode):
     for i, frame in enumerate(frames):
         big = upscale(sr, frame) if sr else frame
         found = tracked_people(pose.track(big, imgsz=960, conf=0.25, persist=True, tracker=TRACKER, verbose=False)[0])
-        lost = lost_pid(people, i, fps) if ROTATE and not found else None   # [실험] 회전 재검출
+        lost = lost_pid(people, i, fps) if rotate_on(sr_name) and not found else None   # 회전 재검출 (저해상도에서만)
         if lost is not None and (not ROT_STATE or is_falling(people[lost])):   # [B] 넘어지던 사람만
             found = rescue_lost(pose, big, lost, people[lost]["box"])
             if found:

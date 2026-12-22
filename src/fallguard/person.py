@@ -56,7 +56,7 @@ def worst_event(people):
 
 
 # --- 회전 재검출 상태 제한 (실험 B, ROT_STATE=1): 넘어지던 사람만 다시 찾는다 ---
-ROT_STATE = os.environ.get("ROT_STATE", "0") == "1"
+ROT_STATE = os.environ.get("ROT_STATE", "1") == "1"   # 기본 켬 (RESULTS 19)
 
 
 def is_falling(p):
