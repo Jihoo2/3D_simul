@@ -9,7 +9,7 @@ from ultralytics import YOLO
 
 import demo_multi as dm
 import demo_video as dv
-from sim3d.fall_model import load_model
+from fallguard.model import load_model
 from sim3d.kpt_seq import frames_needed
 
 

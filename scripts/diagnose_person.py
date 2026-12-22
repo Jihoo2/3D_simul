@@ -9,7 +9,7 @@ from ultralytics import YOLO
 import demo_multi as dm
 import demo_video as dv
 from sim3d.enhance import load_sr, upscale
-from sim3d.fall_model import load_model
+from fallguard.model import load_model
 
 
 def frame_line(f, pid, conf, p):

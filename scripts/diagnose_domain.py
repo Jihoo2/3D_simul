@@ -9,7 +9,7 @@ from ultralytics import YOLO
 
 import demo_video as dv
 from sim3d import paths
-from sim3d.fall_model import load_model
+from fallguard.model import load_model
 from sim3d.kpt_seq import frames_needed
 
 MODELS = {"1단계(3클래스)": ",".join(str(paths.ROOT / "runs" / "seq" / f"cmp_nobody_s{s}" / "best.pt") for s in (1, 2, 3)),

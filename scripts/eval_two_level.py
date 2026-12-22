@@ -6,7 +6,7 @@ import torch
 
 import eval_caucafall as base
 import eval_caucafall_seq as seq
-from sim3d.fall_model import Ensemble
+from fallguard.model import Ensemble
 
 DOWN = (2, 3)
 PRE_SEC, POST_SEC = 0.5, 1.0   # 바닥 도착 0.5초 전 ~ 1초 후로 판정 (내려오는 순간의 속도가 핵심)

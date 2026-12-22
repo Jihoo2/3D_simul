@@ -5,7 +5,7 @@ import torch
 import eval_caucafall as base
 import eval_caucafall_seq as seq
 from sim3d import paths
-from sim3d.fall_model import CLASSES
+from fallguard.model import CLASSES
 
 WEIGHTS = paths.ROOT / "runs" / "seq" / "exp2_kptseq" / "best.pt"
 OUT = paths.ROOT / "runs" / "eval" / "alarms"

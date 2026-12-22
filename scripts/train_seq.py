@@ -7,7 +7,7 @@ import torch
 import torch.nn as nn
 
 from sim3d import paths
-from sim3d.fall_model import CLASSES, FLOOR_CLASSES, FallGRU
+from fallguard.model import CLASSES, FLOOR_CLASSES, FallGRU
 from sim3d.kpt_seq import FLIP_IDX, T, features
 
 IMG_W, IMG_H = 960, 540

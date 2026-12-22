@@ -10,7 +10,7 @@ from ultralytics import YOLO
 
 import eval_caucafall as base
 from sim3d import paths
-from sim3d.fall_model import load_model
+from fallguard.model import load_model
 from sim3d.kpt_seq import TARGET_FPS, features, frames_needed, resample
 
 POSE = os.environ.get("POSE", "yolo11s-pose.pt")   # 예: runs/pose/det_mix1/weights/best.pt
