@@ -1,0 +1,132 @@
+"""백그라운드 분석: 입력을 열어 한 프레임씩 검출·추적·판단하고, 최신 화면과 경보를 내놓는다.
+데모(scripts/demo_multi.py)·앱 평가(scripts/eval_app.py)와 같은 엔진·판단 함수를 쓴다."""
+import threading
+import time
+from datetime import datetime
+from functools import lru_cache
+
+import cv2
+import torch
+from ultralytics import YOLO
+
+from apps.safety import db
+from apps.safety.config import SETTINGS
+from apps.safety.sources import source_label, source_path
+from apps.safety.stream import frame_message, person_info, to_send_size
+from fallguard.alarm import flush_alarm
+from fallguard.classify import WEIGHTS
+from fallguard.draw import draw_banner, draw_label, draw_person
+from fallguard.model import load_model
+from fallguard.person import new_person, update_person, worst_event
+from sim3d.enhance import load_sr, resolve_sr, upscale
+from sim3d.pose import KPT_CONF, POSE, tracked_people
+from sim3d.track import TRACKER, forget_old, get_person
+from sim3d.video_io import open_source
+
+RECONNECT_SEC = 3.0
+
+
+@lru_cache(maxsize=None)
+def cached_sr(name, device):
+    return load_sr(name, device)
+
+
+class Worker:
+    def __init__(self):
+        self.thread, self.stop_flag = None, threading.Event()
+        self.latest, self.seq, self.alarms = None, 0, []
+        self.status = {"running": False, "frames": 0, "error": None}
+
+    def start(self, source):
+        if self.status["running"]:
+            return False
+        self.stop_flag.clear()
+        self.status = {"running": True, "frames": 0, "error": None, "source": source}
+        self.thread = threading.Thread(target=self.run_safe, args=(source,), daemon=True)
+        self.thread.start()
+        return True
+
+    def stop(self):
+        self.stop_flag.set()
+
+    def run_safe(self, source):
+        try:
+            self.run(source)
+        except Exception as e:
+            self.status["error"] = f"{type(e).__name__}: {e}"
+        finally:
+            self.status["running"] = False
+
+    def publish(self, msg):
+        self.latest = msg
+        self.seq += 1
+
+    def emit_alarm(self, level, person, source):
+        now = datetime.now()
+        aid = db.insert_alarm(now.isoformat(timespec="seconds"), source_label(source), person, level)
+        self.alarms.append({"type": "alarm", "id": aid, "level": level, "person": person,
+                            "time": now.strftime("%H:%M:%S")})
+
+    def reconnect(self, cap, source):
+        self.status["error"] = "연결 끊김 — 다시 연결 중"
+        cap.release()
+        time.sleep(RECONNECT_SEC)
+        return open_source(source_path(source["kind"], source["value"]))
+
+    def process(self, frame, frame_no, fps, pose, model, device, people, source):
+        sr_name = resolve_sr(SETTINGS["sr_mode"], frame.shape[0])
+        sr = cached_sr(sr_name, device) if sr_name else None
+        big = upscale(sr, frame) if sr else frame
+        result = pose.track(big, imgsz=960, conf=0.25, persist=True, tracker=TRACKER, verbose=False)[0]
+        k = frame.shape[1] / big.shape[1]
+        found = [(pid, box * k, xy * k, conf) for pid, box, xy, conf in tracked_people(result)]
+        active = {f[0] for f in found}
+        img, s = to_send_size(frame)
+        infos = []
+        for pid, box, xy, conf in found:
+            p = get_person(people, pid, box, frame_no, fps, active, lambda: new_person(fps))
+            p["box"] = box
+            started = update_person(p, xy, conf, model, fps, device, None, frame_no)
+            if started:
+                self.emit_alarm(started, p["label"], source)
+            mask = conf >= KPT_CONF
+            if p["shown"][-1] is not None:
+                draw_person(img, box * s, xy * s, mask, p["shown"][-1])
+            draw_label(img, box * s, p["label"], p)
+            infos.append(person_info(p, box * s, xy * s, mask))
+        forget_old(people, frame_no, fps)
+        event = worst_event(people)
+        if event:
+            draw_banner(img, event)
+        return img, infos, sr_name
+
+    def flush(self, people, fps, source):
+        for p in people.values():
+            for ev in flush_alarm(p["alarm"], p["probs"], fps):
+                self.emit_alarm(ev, p["label"], source)
+
+    def run(self, source):
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        pose, model = YOLO(POSE), load_model(WEIGHTS, device)
+        cap = open_source(source_path(source["kind"], source["value"]))
+        fps = cap.get(cv2.CAP_PROP_FPS) or 30
+        people, frame_no, rate = {}, 0, fps
+        while not self.stop_flag.is_set():
+            ok, frame = cap.read()
+            if not ok:
+                if source["kind"] == "file":
+                    break
+                cap = self.reconnect(cap, source)
+                continue
+            self.status["error"] = None
+            t0 = time.time()
+            img, infos, sr_name = self.process(frame, frame_no, fps, pose, model, device, people, source)
+            elapsed = time.time() - t0
+            rate = 0.9 * rate + 0.1 / max(elapsed, 1e-3)
+            self.publish(frame_message(img, infos, rate, elapsed * 1000, sr_name))
+            frame_no += 1
+            self.status["frames"] = frame_no
+            if source["kind"] == "file":
+                time.sleep(max(0.0, 1 / fps - elapsed))
+        self.flush(people, fps, source)
+        cap.release()

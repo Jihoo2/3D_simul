@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ko">
+<head><meta charset="utf-8"><title>S2 확인 — 실시간 분석</title></head>
+<body style="background:#0F1115;color:#E6E8EC;font-family:sans-serif;margin:24px">
+<div id="info">연결 중…</div>
+<img id="video" alt="분석 화면" style="width:960px;max-width:100%;margin:12px 0;background:#1B1F27">
+<h3>경보</h3>
+<ul id="log"></ul>
+<script>
+const ws = new WebSocket(`ws://${location.host}/ws`);
+const label = { fall: "낙상", floor: "바닥 체류" };
+ws.onmessage = (e) => {
+  const m = JSON.parse(e.data);
+  if (m.type === "frame") {
+    document.getElementById("video").src = "data:image/jpeg;base64," + m.jpg;
+    document.getElementById("info").textContent =
+      `처리 ${m.fps} fps · 프레임 처리 ${m.latency_ms} ms · 변환 ${m.sr} · 사람 ${m.people.length}명`;
+  }
+  if (m.type === "alarm") {
+    const li = document.createElement("li");
+    li.textContent = `${m.time}  ${label[m.level]}  ·  ID ${m.person}  (경보 #${m.id})`;
+    document.getElementById("log").prepend(li);
+  }
+};
+ws.onclose = () => { document.getElementById("info").textContent = "연결 끊김"; };
+</script>
+</body>
+</html>

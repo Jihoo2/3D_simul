@@ -31,3 +31,13 @@ def save_upload(filename, fileobj):
     with open(UPLOAD_DIR / name, "wb") as out:
         shutil.copyfileobj(fileobj, out)
     return name
+
+
+def source_label(source):
+    kind, value = source["kind"], source["value"]
+    return {"file": value, "ip": f"IP 카메라 ({value})", "webcam": f"웹캠 {value}"}[kind]
+
+
+def source_label(source):
+    kind, value = source["kind"], source["value"]
+    return {"file": value, "ip": f"IP 카메라 ({value})", "webcam": f"웹캠 {value}"}[kind]

@@ -1,13 +1,21 @@
-"""산업안전 앱 서버. S1: 입력 선택(①)·설정(③)·경보 조회 API.
+"""산업안전 앱 서버. S1: 입력 선택(①)·설정(③)·경보 조회 API / S2: 분석 시작·정지(②), WebSocket /ws, 확인용 /live.
 실행: PYTHONPATH=src:. uvicorn apps.safety.server:app --port 8100   → 브라우저에서 http://localhost:8100/docs (8000은 다른 프로젝트가 사용)"""
+import asyncio
 from contextlib import asynccontextmanager
+from pathlib import Path
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from apps.safety import db
 from apps.safety.config import SETTINGS, SOURCE_KINDS, SR_MODES, ensure_dirs
 from apps.safety.sources import probe, save_upload
+from apps.safety.worker import Worker
+
+LIVE_HTML = Path(__file__).with_name("live.html")
+SEND_INTERVAL = 0.02
+worker = Worker()
 
 
 class Source(BaseModel):
@@ -73,3 +81,43 @@ def alarms(level: str | None = None, source: str | None = None, verdict: str | N
 @app.get("/api/stats")
 def get_stats():
     return db.stats()
+
+
+@app.post("/api/start")
+def start():
+    if not SETTINGS["source"]:
+        raise HTTPException(400, "먼저 입력을 선택하세요 (POST /api/source)")
+    return {"ok": worker.start(SETTINGS["source"]), **worker.status}
+
+
+@app.post("/api/stop")
+def stop():
+    worker.stop()
+    return {"ok": True}
+
+
+@app.get("/api/status")
+def status():
+    return worker.status
+
+
+@app.websocket("/ws")
+async def ws(websocket: WebSocket):
+    await websocket.accept()
+    sent_seq, sent_alarms = -1, len(worker.alarms)
+    try:
+        while True:
+            for msg in worker.alarms[sent_alarms:]:
+                await websocket.send_json(msg)
+                sent_alarms += 1
+            if worker.latest and worker.seq != sent_seq:
+                sent_seq = worker.seq
+                await websocket.send_json(worker.latest)
+            await asyncio.sleep(SEND_INTERVAL)
+    except WebSocketDisconnect:
+        pass
+
+
+@app.get("/live")
+def live():
+    return FileResponse(LIVE_HTML)

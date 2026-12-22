@@ -51,3 +51,17 @@ def stats():
     judged = d["tp"] + d["fp"]
     d["precision"] = round(d["tp"] / judged, 3) if judged else None
     return d
+
+
+def insert_alarm(time, source, person, level):
+    with connect() as con:
+        cur = con.execute("INSERT INTO alarms (time, source, person, level) VALUES (?, ?, ?, ?)",
+                          (time, source, person, level))
+        return cur.lastrowid
+
+
+def insert_alarm(time, source, person, level):
+    with connect() as con:
+        cur = con.execute("INSERT INTO alarms (time, source, person, level) VALUES (?, ?, ?, ?)",
+                          (time, source, person, level))
+        return cur.lastrowid
