@@ -33,6 +33,11 @@ def cached_sr(name, device):
     return load_sr(name, device)
 
 
+import numpy as np
+from sim3d.smooth import new_filter, one_euro
+from fallguard.classify import MIN_VISIBLE
+HOLD_SEC = 0.5  # 화면 유지 시간: 검출이 잠깐 빠져도 깜빡이지 않게
+
 class Worker:
     def __init__(self):
         self.thread, self.stop_flag = None, threading.Event()
@@ -111,12 +116,40 @@ class Worker:
             if p["shown"][-1] is not None:
                 draw_person(img, box * s, xy * s, mask, p["shown"][-1])
             draw_label(img, box * s, p["label"], p)
-            infos.append(person_info(p, box * s, xy * s, mask, lift_person(lifter, p["buffer"], device)))
+            lifted = self.stable_3d(p, lift_person(lifter, p["buffer"], device), mask, frame_no, fps)
+            p["seen"] = (xy, mask, lifted)
+            infos.append(person_info(p, box * s, xy * s, mask, lifted))
+        infos += self.draw_held(img, s, people, active, frame_no, fps)
         forget_old(people, frame_no, fps)
         event = worst_event(people)
         if event:
             draw_banner(img, event)
         return img, infos, sr_name
+
+    def stable_3d(self, p, lifted, mask, frame_no, fps):
+        """화면용 3D: 관절이 충분히 보이면 One Euro로 거르고, 가려지면 마지막 자세에서 멈춘다."""
+        if lifted is None or mask.sum() < MIN_VISIBLE:
+            return p.get("pose3d")
+        joints, hip_h = lifted
+        f = p.setdefault("euro3d", new_filter())
+        dt = max(frame_no - p.get("euro_at", frame_no - 1), 1) / fps
+        p["euro_at"] = frame_no
+        out = one_euro(f, np.append(joints.ravel(), hip_h), dt)
+        p["pose3d"] = (out[:-1].reshape(17, 3), float(out[-1]))
+        return p["pose3d"]
+
+    def draw_held(self, img, s, people, active, frame_no, fps):
+        """잠깐 안 잡힌 사람은 HOLD_SEC 동안 마지막 모습을 그린다 (화면 전용, 판단과 무관)."""
+        infos = []
+        for pid, p in people.items():
+            if pid in active or "seen" not in p or frame_no - p["last"] > HOLD_SEC * fps:
+                continue
+            xy, mask, lifted = p["seen"]
+            if p["shown"][-1] is not None:
+                draw_person(img, p["box"] * s, xy * s, mask, p["shown"][-1])
+            draw_label(img, p["box"] * s, p["label"], p)
+            infos.append(person_info(p, p["box"] * s, xy * s, mask, lifted))
+        return infos
 
     def flush(self, people, fps, source):
         for p in people.values():

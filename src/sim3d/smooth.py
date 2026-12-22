@@ -1,51 +1,31 @@
-import numpy as np
-from scipy.spatial.transform import Rotation
+"""One Euro 필터 (Casiez 2012): 느릴 땐 떨림을 강하게 잡고, 빠를 땐 지연 없이 따라간다.
+화면·리타게팅용. 판단(GRU) 입력에는 쓰지 않는다."""
+import math
+import os
 
-MIN_CUTOFF = 1.0
-BETA = 2.0
+import numpy as np
+
+MIN_CUTOFF = float(os.environ.get("EURO_MIN_CUTOFF", "1.5"))  # 낮을수록 정지 시 더 부드러움
+BETA = float(os.environ.get("EURO_BETA", "0.7"))              # 높을수록 빠른 동작에 덜 늦음
 D_CUTOFF = 1.0
 
 
-def alpha(cutoff, fps):
-    tau = 1.0 / (2 * np.pi * cutoff)
-    return 1.0 / (1.0 + tau * fps)
+def new_filter():
+    return {"x": None, "dx": None}
 
 
-def one_euro(x, fps, min_cutoff=MIN_CUTOFF, beta=BETA):
-    out = np.empty_like(x)
-    out[0], dx = x[0], np.zeros_like(x[0])
-    a_d = alpha(D_CUTOFF, fps)
-    for i in range(1, len(x)):
-        dx = a_d * (x[i] - out[i - 1]) * fps + (1 - a_d) * dx
-        a = alpha(min_cutoff + beta * np.abs(dx), fps)
-        out[i] = a * x[i] + (1 - a) * out[i - 1]
-    return out
+def smoothing(cutoff, dt):
+    """차단 주파수와 시간 간격으로 섞는 비율을 구한다."""
+    return 1.0 / (1.0 + 1.0 / (2 * math.pi * cutoff * dt))
 
 
-def zero_phase(x, fps, **kw):
-    forward = one_euro(x, fps, **kw)
-    return one_euro(forward[::-1], fps, **kw)[::-1].copy()
-
-
-def align_signs(quat):
-    q = quat.copy()
-    for i in range(1, len(q)):
-        flip = np.sum(q[i] * q[i - 1], axis=-1) < 0
-        q[i][flip] *= -1
-    return q
-
-
-def smooth_rotvec(rotvec, fps):
-    shape = rotvec.shape
-    quat = Rotation.from_rotvec(rotvec.reshape(-1, 3)).as_quat().reshape(shape[0], -1, 4)
-    quat = zero_phase(align_signs(quat), fps)
-    quat /= np.linalg.norm(quat, axis=-1, keepdims=True)
-    return Rotation.from_quat(quat.reshape(-1, 4)).as_rotvec().reshape(shape)
-
-
-def smooth_params(params, fps):
-    out = dict(params)
-    out["global_orient"] = smooth_rotvec(params["global_orient"], fps)
-    out["body_pose"] = smooth_rotvec(params["body_pose"], fps)
-    out["transl"] = zero_phase(params["transl"], fps)
-    return out
+def one_euro(f, x, dt):
+    """값 배열 x를 걸러서 돌려준다. f는 new_filter()로 만든 상태."""
+    if f["x"] is None:
+        f["x"], f["dx"] = x.copy(), np.zeros_like(x)
+        return f["x"]
+    dx = (x - f["x"]) / dt
+    f["dx"] += smoothing(D_CUTOFF, dt) * (dx - f["dx"])
+    cutoff = MIN_CUTOFF + BETA * np.abs(f["dx"])
+    f["x"] += smoothing(cutoff, dt) * (x - f["x"])
+    return f["x"]

@@ -105,3 +105,15 @@ setView("front");
 resize();
 animate();
 window.viewer = { update };
+
+// 화면 유지: 사람이 잠깐(0.5초) 안 잡혀도 마지막 모습을 유지 (판단과 무관, 깜빡임 방지)
+const HOLD_MS = 500;
+let heldPeople = [];
+let heldAt = 0;
+const rawUpdate = window.viewer.update;
+window.viewer.update = (people) => {
+  const now = performance.now();
+  if (people && people.length) { heldPeople = people; heldAt = now; return rawUpdate(people); }
+  if (now - heldAt < HOLD_MS) return rawUpdate(heldPeople);
+  return rawUpdate(people || []);
+};
