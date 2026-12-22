@@ -1,0 +1,86 @@
+"""앱 그대로 평가: 데모·웹과 같은 사람별 파이프라인(추적·판단 보류·ID 이어 붙이기·2단계 경보)을
+CAUCAFall 100개 영상에 돌려 [two]와 같은 표로 낸다. 화면 그리기만 뺐다.
+사용: python scripts/eval_app.py [--sr auto|off|x4v3]   열화 영상은 DEGRADE=240 (작은 영상 그대로 앱에 넣음)"""
+import argparse
+import os
+from functools import lru_cache
+
+import cv2
+import torch
+from ultralytics import YOLO
+
+import eval_caucafall as base
+import eval_caucafall_seq as seq
+from eval_two_level import report, tally
+from fallguard.alarm import flush_alarm
+from fallguard.classify import WEIGHTS
+from fallguard.model import load_model
+from fallguard.person import FILL_GAPS, new_person, tick_missing, update_person
+from sim3d.enhance import load_sr, resolve_sr, upscale
+from sim3d.pose import POSE, tracked_people
+from sim3d.track import TRACKER, forget_old, get_person
+
+DEGRADE = os.environ.get("DEGRADE")
+JPEG_QUALITY = 60
+
+
+def shrink(img, height):
+    h, w = img.shape[:2]
+    small = cv2.resize(img, (round(w * height / h), height), interpolation=cv2.INTER_AREA)
+    ok, buf = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
+    return cv2.imdecode(buf, cv2.IMREAD_COLOR)
+
+
+def read_frames(folder):
+    cap, out = cv2.VideoCapture(str(next(folder.glob("*.avi")))), []
+    while True:
+        ok, frame = cap.read()
+        if not ok:
+            break
+        out.append(shrink(frame, int(DEGRADE)) if DEGRADE else frame)
+    cap.release()
+    return out
+
+
+@lru_cache(maxsize=None)
+def cached_sr(name, device):
+    return load_sr(name, device)
+
+
+def video_events(folder, model, device, sr_mode):
+    frames, fps = read_frames(folder), seq.video_fps(folder)
+    sr_name = resolve_sr(sr_mode, frames[0].shape[0])
+    sr = cached_sr(sr_name, device) if sr_name else None
+    pose, people, events = YOLO(POSE), {}, set()
+    for i, frame in enumerate(frames):
+        big = upscale(sr, frame) if sr else frame
+        found = tracked_people(pose.track(big, imgsz=960, conf=0.25, persist=True, tracker=TRACKER, verbose=False)[0])
+        active = {f[0] for f in found}
+        for pid, box, xy, conf in found:
+            p = get_person(people, pid, box, i, fps, active, lambda: new_person(fps))
+            p["box"] = box
+            ev = update_person(p, xy, conf, model, fps, device, None, i)
+            if ev:
+                events.add(ev)
+        events.update(tick_missing(people, active, fps))
+        forget_old(people, i, fps)
+    for p in people.values():
+        events.update(flush_alarm(p["alarm"], p["probs"], fps))
+    return events, sr_name
+
+
+def main(sr_mode):
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    model, table, used = load_model(WEIGHTS, device), {}, set()
+    for folder in base.videos():
+        events, sr_name = video_events(folder, model, device, sr_mode)
+        tally(table, folder.name, events)
+        used.add(sr_name or "끔")
+    print(f"[app] 입력 {'열화 ' + DEGRADE if DEGRADE else '원본'}, 고해상도 변환 {sorted(used)}, 빈 프레임 채우기 {FILL_GAPS}")
+    report("app", table)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--sr", default="auto")
+    main(parser.parse_args().sr)

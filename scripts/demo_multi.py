@@ -10,7 +10,7 @@ from fallguard.alarm import ALARM_SEC, POST_SEC, flush_alarm
 from fallguard.classify import WEIGHTS
 from fallguard.draw import WAIT_COLOR, draw_banner, draw_label, draw_person  # noqa: F401
 from fallguard.model import load_model
-from fallguard.person import new_person, update_person, worst_event
+from fallguard.person import new_person, tick_missing, update_person, worst_event
 from sim3d.draw import draw_sr_badge
 from sim3d.enhance import load_sr, resolve_sr, upscale
 from sim3d.pose import KPT_CONF, POSE, tracked_people
@@ -49,6 +49,8 @@ def run(src, name, sr_name=None):
             if p["shown"][-1] is not None:
                 draw_person(frame, box, xy, conf >= KPT_CONF, p["shown"][-1])
             draw_label(frame, box, p["label"], p)
+        for ev in tick_missing(people, active, fps):
+            counts[ev] += 1
         forget_old(people, frame_no, fps)
         event = worst_event(people)
         if event:
