@@ -36,6 +36,7 @@ def cached_sr(name, device):
 import numpy as np
 from sim3d.smooth import new_filter, one_euro
 from fallguard.classify import MIN_VISIBLE
+MIN_3D = 5      # 3D 멈춤 기준: 보이는 관절이 이보다 적으면 마지막 자세 유지 (손만 보이는 경우 등)
 HOLD_SEC = 0.5  # 화면 유지 시간: 검출이 잠깐 빠져도 깜빡이지 않게
 
 class Worker:
@@ -118,7 +119,9 @@ class Worker:
             draw_label(img, box * s, p["label"], p)
             lifted = self.stable_3d(p, lift_person(lifter, p["buffer"], device), mask, frame_no, fps)
             p["seen"] = (xy, mask, lifted)
-            infos.append(person_info(p, box * s, xy * s, mask, lifted))
+            info = person_info(p, box * s, xy * s, mask, lifted)
+            info["live"] = p["live3d"]
+            infos.append(info)
         infos += self.draw_held(img, s, people, active, frame_no, fps)
         forget_old(people, frame_no, fps)
         event = worst_event(people)
@@ -128,8 +131,10 @@ class Worker:
 
     def stable_3d(self, p, lifted, mask, frame_no, fps):
         """화면용 3D: 관절이 충분히 보이면 One Euro로 거르고, 가려지면 마지막 자세에서 멈춘다."""
-        if lifted is None or mask.sum() < MIN_VISIBLE:
+        if lifted is None or mask.sum() < MIN_3D:
+            p["live3d"] = False
             return p.get("pose3d")
+        p["live3d"] = True
         joints, hip_h = lifted
         f = p.setdefault("euro3d", new_filter())
         dt = max(frame_no - p.get("euro_at", frame_no - 1), 1) / fps
@@ -148,7 +153,9 @@ class Worker:
             if p["shown"][-1] is not None:
                 draw_person(img, p["box"] * s, xy * s, mask, p["shown"][-1])
             draw_label(img, p["box"] * s, p["label"], p)
-            infos.append(person_info(p, p["box"] * s, xy * s, mask, lifted))
+            info = person_info(p, p["box"] * s, xy * s, mask, lifted)
+            info["live"] = False   # 검출이 끊겨 마지막 모습을 유지하는 중
+            infos.append(info)
         return infos
 
     def flush(self, people, fps, source):

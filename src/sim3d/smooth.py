@@ -6,7 +6,7 @@ import os
 import numpy as np
 
 MIN_CUTOFF = float(os.environ.get("EURO_MIN_CUTOFF", "1.5"))  # 낮을수록 정지 시 더 부드러움
-BETA = float(os.environ.get("EURO_BETA", "0.7"))              # 높을수록 빠른 동작에 덜 늦음
+BETA = float(os.environ.get("EURO_BETA", "1.5"))              # 높을수록 빠른 동작에 덜 늦음
 D_CUTOFF = 1.0
 
 

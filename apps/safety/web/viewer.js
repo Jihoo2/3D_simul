@@ -2,6 +2,7 @@
 // S5-B에서 3D 자세 추정 + 리깅 캐릭터(GLB)로 교체 예정. 패널 틀(카메라·시점 버튼·사람 고르기)은 그대로 쓴다.
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { loadCharacter, poseCharacter, hideCharacter } from "./character.js";
 
 const SKELETON = [[0, 1], [0, 2], [1, 3], [2, 4], [5, 6], [5, 7], [7, 9], [6, 8], [8, 10],
   [5, 11], [6, 12], [11, 12], [11, 13], [13, 15], [12, 14], [14, 16]];
@@ -19,6 +20,10 @@ const controls = new OrbitControls(camera, renderer.domElement);
 controls.target.set(0, 0.9, 0);
 scene.add(new THREE.GridHelper(6, 12, 0x3a4150, 0x262b35));
 scene.add(new THREE.HemisphereLight(0xffffff, 0x334155, 2));
+const sun = new THREE.DirectionalLight(0xffffff, 1.2);
+sun.position.set(2, 4, 3);
+scene.add(sun);
+loadCharacter(scene);
 
 const joints = Array.from({ length: 17 }, () => {
   const m = new THREE.Mesh(new THREE.SphereGeometry(0.045, 12, 8), new THREE.MeshStandardMaterial({ color: 0xffffff }));
@@ -28,9 +33,14 @@ const joints = Array.from({ length: 17 }, () => {
 const boneGeo = new THREE.BufferGeometry();
 boneGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(SKELETON.length * 6), 3));
 const boneMat = new THREE.LineBasicMaterial({ color: STATE_COLOR.WAIT });
-scene.add(new THREE.LineSegments(boneGeo, boneMat));
+const stick = new THREE.LineSegments(boneGeo, boneMat);
+scene.add(stick);
 const targets = Array.from({ length: 17 }, () => new THREE.Vector3());
 let visible = new Array(17).fill(false);
+let has3d = false;          // 3D가 있으면 캐릭터, 없으면 막대 인형
+let shownState = "WAIT";
+let live = true;            // false면 검출이 끊겨 마지막 모습을 유지하는 중
+let showStick = false;      // [뼈대] 버튼: 캐릭터 위에 막대 인형 겹쳐 보기 (디버그)
 
 function setView(name) {
   camera.position.set(...VIEWS[name]);
@@ -68,7 +78,11 @@ function from3d(p) {
 
 function update(people) {
   const p = people.length ? pickPerson(people) : null;
+  has3d = Boolean(p && p.kpts3d);
+  shownState = p ? p.state : "WAIT";
+  live = p ? p.live !== false : true;
   document.getElementById("char-id").textContent = p ? `ID ${p.id} · ${p.state}${p.kpts3d ? " · 3D" : ""}` : "사람 없음";
+  if (p && p.live === false) document.getElementById("char-id").textContent += " · 끊김";
   if (!p) {
     visible.fill(false);
     return;
@@ -89,17 +103,25 @@ function drawBones() {
 }
 
 function animate() {
+  const stickOn = showStick || !has3d;
   joints.forEach((m, i) => {
-    m.visible = visible[i];
+    m.visible = visible[i] && stickOn;
     m.position.lerp(targets[i], SMOOTH);
   });
+  stick.visible = stickOn;
   drawBones();
+  if (has3d) poseCharacter(joints.map((m) => m.position), shownState, live);
+  else hideCharacter();
   controls.update();
   renderer.render(scene, camera);
   requestAnimationFrame(animate);
 }
 
 document.querySelectorAll("[data-view]").forEach((b) => (b.onclick = () => setView(b.dataset.view)));
+const stickBtn = document.createElement("button");
+stickBtn.textContent = "뼈대";
+stickBtn.onclick = () => { showStick = !showStick; stickBtn.classList.toggle("on", showStick); };
+document.querySelector("[data-view]").parentElement.appendChild(stickBtn);
 new ResizeObserver(resize).observe(box);
 setView("front");
 resize();
@@ -114,6 +136,6 @@ const rawUpdate = window.viewer.update;
 window.viewer.update = (people) => {
   const now = performance.now();
   if (people && people.length) { heldPeople = people; heldAt = now; return rawUpdate(people); }
-  if (now - heldAt < HOLD_MS) return rawUpdate(heldPeople);
+  if (now - heldAt < HOLD_MS) return rawUpdate(heldPeople.map((q) => ({ ...q, live: false })));
   return rawUpdate(people || []);
 };

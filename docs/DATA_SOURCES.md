@@ -54,3 +54,8 @@
 - 라벨: COCO annotations CC BY 4.0 / YOLO 형식 변환본 `coco2017labels-pose.zip` (Ultralytics assets)
 - 위치: `data/datasets/coco-pose/` (로컬 전용, 저장소에 올리지 않음)
 - 회선 속도 문제로 zip 전체 대신 무작위 일부만 개별 다운로드: train 20,000 / val 1,000 (`scripts/fetch_coco_subset.py`, 시드 0)
+
+## 3D 캐릭터 (apps/safety/web/models/human.glb)
+- 제작: Blender MPFB 2 (MakeHuman) 기본 사람 + 기본 리그(Human.rig), A포즈 휴지 자세, 애니메이션 없음
+- 라이선스: MakeHuman/MPFB 기본 에셋(메시·리그)은 CC0 — 출력 모델 자유 사용 가능 (MPFB 프로그램 자체는 GPL)
+- 내보내기: glTF Binary, 메시 + 아마추어만, 스킨 뼈 137개, 약 0.9MB
