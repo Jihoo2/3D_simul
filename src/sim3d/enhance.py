@@ -8,6 +8,17 @@ from sim3d import paths
 
 MODELS = {"x4v3": "realesr-general-x4v3.pth"}
 MODEL_DIR = paths.ROOT / "models" / "sr"
+AUTO_MODEL = "x4v3"
+AUTO_MAX_HEIGHT = 360   # 자동 모드: 입력 세로가 이보다 작으면 변환을 켠다
+
+
+def resolve_sr(mode, height):
+    """버튼 값(auto / off / 모델 이름)과 입력 세로 크기로 실제로 쓸 변환 모델을 정한다 (None = 끔)."""
+    if mode in (None, "off"):
+        return None
+    if mode == "auto":
+        return AUTO_MODEL if height < AUTO_MAX_HEIGHT else None
+    return mode
 
 
 def load_sr(name, device):

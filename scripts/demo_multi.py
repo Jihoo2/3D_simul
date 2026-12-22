@@ -10,7 +10,7 @@ from ultralytics import YOLO
 
 import demo_video as dv
 from sim3d.fall_model import load_model
-from sim3d.enhance import load_sr, upscale
+from sim3d.enhance import load_sr, resolve_sr, upscale
 from sim3d.kpt_seq import frames_needed
 
 FORGET_SEC = 2.0
@@ -105,13 +105,22 @@ def draw_label(frame, box, pid, p):
     cv2.putText(frame, text, org, cv2.FONT_HERSHEY_SIMPLEX, 0.6, color, 2)
 
 
+def draw_sr_badge(frame, sr_name):
+    text = f"SR {sr_name}"
+    x = frame.shape[1] - 10 - cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1)[0][0]
+    cv2.putText(frame, text, (x, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 3)
+    cv2.putText(frame, text, (x, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 0), 1)
+
+
 # ---------- 실행 ----------
 def run(src, name, sr_name=None):
     device = "cuda" if torch.cuda.is_available() else "cpu"
     pose, model = YOLO(dv.POSE), load_model(dv.WEIGHTS, device)
-    sr = load_sr(sr_name, device) if sr_name else None
     cap = dv.open_source(src)
     fps = cap.get(cv2.CAP_PROP_FPS) or 30
+    sr_name = resolve_sr(sr_name, int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)))
+    sr = load_sr(sr_name, device) if sr_name else None
+    print(f"[multi] 고해상도 변환: {sr_name or '끔'}")
     writer, path = dv.open_writer(cap, name, fps)
     decide_at = max(round(dv.ALARM_SEC * fps), round(dv.POST_SEC * fps))
     people, counts, ids_seen, frame_no = {}, {"fall": 0, "floor": 0}, set(), 0
@@ -138,6 +147,8 @@ def run(src, name, sr_name=None):
         event = worst_event(people)
         if event:
             dv.draw_banner(frame, event)
+        if sr:
+            draw_sr_badge(frame, sr_name)
         writer.write(frame)
         frame_no += 1
     cap.release()
@@ -150,6 +161,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("source", help="영상 파일 경로 또는 웹캠 번호(0)")
     parser.add_argument("--name", default="multi")
-    parser.add_argument("--sr", default=None, help="고해상도 변환 모델 (예: x4v3), 없으면 끔")
+    parser.add_argument("--sr", default="auto", help="auto(세로 360px 미만이면 켬) / x4v3(항상) / off")
     a = parser.parse_args()
     run(a.source, a.name, a.sr)
