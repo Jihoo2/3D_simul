@@ -1,0 +1,53 @@
+"""경보 저장소 (SQLite). 표 하나: alarms. 열 설명은 docs/PIPELINES.md '저장 구조'."""
+import sqlite3
+
+from apps.safety.config import DB_PATH
+
+SCHEMA = """CREATE TABLE IF NOT EXISTS alarms (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    time TEXT NOT NULL, source TEXT, person INTEGER, level TEXT NOT NULL,
+    floor_sec REAL DEFAULT 0, fall_score REAL, floor_score REAL, clip TEXT,
+    ack_at TEXT, ack_by TEXT, verdict TEXT, reason TEXT, note TEXT, verdict_at TEXT)"""
+FILTER_COLUMNS = ("level", "source")
+
+
+def connect():
+    con = sqlite3.connect(DB_PATH)
+    con.row_factory = sqlite3.Row
+    return con
+
+
+def init_db():
+    with connect() as con:
+        con.execute(SCHEMA)
+
+
+def where_clause(filters, verdict):
+    parts, args = [], []
+    for col in FILTER_COLUMNS:
+        if filters.get(col):
+            parts.append(f"{col} = ?")
+            args.append(filters[col])
+    if verdict == "pending":
+        parts.append("verdict IS NULL")
+    elif verdict:
+        parts.append("verdict = ?")
+        args.append(verdict)
+    return (" WHERE " + " AND ".join(parts) if parts else ""), args
+
+
+def list_alarms(level=None, source=None, verdict=None):
+    where, args = where_clause({"level": level, "source": source}, verdict)
+    with connect() as con:
+        return [dict(r) for r in con.execute(f"SELECT * FROM alarms{where} ORDER BY id DESC", args)]
+
+
+def stats():
+    with connect() as con:
+        r = con.execute("SELECT SUM(level = 'fall') AS fall, SUM(level = 'floor') AS floor, "
+                        "SUM(verdict IS NULL) AS pending, SUM(verdict = 'tp') AS tp, "
+                        "SUM(verdict = 'fp') AS fp FROM alarms").fetchone()
+    d = {k: (r[k] or 0) for k in r.keys()}
+    judged = d["tp"] + d["fp"]
+    d["precision"] = round(d["tp"] / judged, 3) if judged else None
+    return d
