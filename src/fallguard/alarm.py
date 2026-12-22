@@ -23,13 +23,19 @@ def is_down(probs, fall_run=0, fps=30):
     return cls in (2, 3) or (cls == 1 and stuck)
 
 
-def judge(prob_hist, start, fps):
+def judge_scores(prob_hist, start, fps):
+    """판정 근거: 바닥 도착 0.5초 전 ~ 1초 후의 (넘어짐 = falling+fallen 합, 바닥 = floor 합)."""
     seg = np.array(prob_hist[max(0, start - round(PRE_SEC * fps)):start + post_frames(fps)])
-    return "fall" if seg[:, 1].sum() + seg[:, 2].sum() >= ALPHA * seg[:, 3].sum() else "floor"
+    return float(seg[:, 1].sum() + seg[:, 2].sum()), float(seg[:, 3].sum())
+
+
+def judge(prob_hist, start, fps):
+    fall, floor = judge_scores(prob_hist, start, fps)
+    return "fall" if fall >= ALPHA * floor else "floor"
 
 
 def new_alarm():
-    return {"event": None, "pending": []}
+    return {"event": None, "pending": [], "last": None}
 
 
 def step_alarm(a, run_len, hist, fps):
@@ -43,6 +49,7 @@ def step_alarm(a, run_len, hist, fps):
     for s in [s for s in a["pending"] if now - s >= post_frames(fps)]:
         a["pending"].remove(s)
         ev = judge(hist, s, fps)
+        a["last"] = {"start": s, "scores": judge_scores(hist, s, fps)}
         started = ev if ev != a["event"] else started
         a["event"] = ev
     return started
@@ -53,6 +60,7 @@ def flush_alarm(a, hist, fps):
     out = []
     for s in a["pending"]:
         ev = judge(hist, s, fps)
+        a["last"] = {"start": s, "scores": judge_scores(hist, s, fps)}
         if ev != a["event"]:
             out.append(ev)
         a["event"] = ev

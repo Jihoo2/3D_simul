@@ -10,6 +10,7 @@ import torch
 from ultralytics import YOLO
 
 from apps.safety import db
+from apps.safety.clips import ClipRecorder
 from apps.safety.config import SETTINGS
 from apps.safety.sources import source_label, source_path
 from apps.safety.stream import frame_message, person_info, to_send_size
@@ -35,6 +36,7 @@ class Worker:
     def __init__(self):
         self.thread, self.stop_flag = None, threading.Event()
         self.latest, self.seq, self.alarms = None, 0, []
+        self.clips, self.open_alarms = None, {}
         self.status = {"running": False, "frames": 0, "error": None}
 
     def start(self, source):
@@ -61,11 +63,25 @@ class Worker:
         self.latest = msg
         self.seq += 1
 
-    def emit_alarm(self, level, person, source):
+    def emit_alarm(self, level, p, source):
         now = datetime.now()
-        aid = db.insert_alarm(now.isoformat(timespec="seconds"), source_label(source), person, level)
-        self.alarms.append({"type": "alarm", "id": aid, "level": level, "person": person,
-                            "time": now.strftime("%H:%M:%S")})
+        aid = db.insert_alarm(now.isoformat(timespec="seconds"), source_label(source), p["label"], level)
+        fall, floor = p["alarm"]["last"]["scores"]
+        clip = self.clips.start(aid)
+        db.update(aid, fall_score=round(fall, 2), floor_score=round(floor, 2), clip=clip)
+        self.open_alarms[p["label"]] = aid
+        self.alarms.append({"type": "alarm", "id": aid, "level": level, "person": p["label"],
+                            "time": now.strftime("%H:%M:%S"), "fall_score": round(fall, 2),
+                            "floor_score": round(floor, 2)})
+
+    def track_floor(self, p, fps):
+        aid = self.open_alarms.get(p["label"])
+        if aid is None:
+            return
+        if p["event"] is None:
+            self.open_alarms.pop(p["label"])
+        elif p["run"] % max(1, round(fps)) == 0:
+            db.update(aid, floor_sec=round(p["run"] / fps, 1))
 
     def reconnect(self, cap, source):
         self.status["error"] = "연결 끊김 — 다시 연결 중"
@@ -88,7 +104,8 @@ class Worker:
             p["box"] = box
             started = update_person(p, xy, conf, model, fps, device, None, frame_no)
             if started:
-                self.emit_alarm(started, p["label"], source)
+                self.emit_alarm(started, p, source)
+            self.track_floor(p, fps)
             mask = conf >= KPT_CONF
             if p["shown"][-1] is not None:
                 draw_person(img, box * s, xy * s, mask, p["shown"][-1])
@@ -103,7 +120,7 @@ class Worker:
     def flush(self, people, fps, source):
         for p in people.values():
             for ev in flush_alarm(p["alarm"], p["probs"], fps):
-                self.emit_alarm(ev, p["label"], source)
+                self.emit_alarm(ev, p, source)
 
     def run(self, source):
         device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -111,6 +128,7 @@ class Worker:
         cap = open_source(source_path(source["kind"], source["value"]))
         fps = cap.get(cv2.CAP_PROP_FPS) or 30
         people, frame_no, rate = {}, 0, fps
+        self.clips, self.open_alarms = ClipRecorder(fps), {}
         while not self.stop_flag.is_set():
             ok, frame = cap.read()
             if not ok:
@@ -124,9 +142,11 @@ class Worker:
             elapsed = time.time() - t0
             rate = 0.9 * rate + 0.1 / max(elapsed, 1e-3)
             self.publish(frame_message(img, infos, rate, elapsed * 1000, sr_name))
+            self.clips.add_frame(img)
             frame_no += 1
             self.status["frames"] = frame_no
             if source["kind"] == "file":
                 time.sleep(max(0.0, 1 / fps - elapsed))
         self.flush(people, fps, source)
+        self.clips.finish()
         cap.release()

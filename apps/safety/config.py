@@ -14,3 +14,4 @@ SETTINGS = {"sr_mode": "auto", "source": None}
 def ensure_dirs():
     for d in (DATA_DIR, UPLOAD_DIR, CLIP_DIR):
         d.mkdir(parents=True, exist_ok=True)
+FP_REASONS = ["작업 자세", "물건 줍기", "앉기·눕기", "운동", "기타"]   # 오탐 사유 선택지 (결정 7)

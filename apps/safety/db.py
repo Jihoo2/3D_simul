@@ -65,3 +65,20 @@ def insert_alarm(time, source, person, level):
         cur = con.execute("INSERT INTO alarms (time, source, person, level) VALUES (?, ?, ?, ?)",
                           (time, source, person, level))
         return cur.lastrowid
+
+
+UPDATABLE = {"floor_sec", "fall_score", "floor_score", "clip", "ack_at", "ack_by",
+             "verdict", "reason", "note", "verdict_at"}
+
+
+def update(alarm_id, **cols):
+    cols = {k: v for k, v in cols.items() if k in UPDATABLE}
+    sets = ", ".join(f"{k} = ?" for k in cols)
+    with connect() as con:
+        con.execute(f"UPDATE alarms SET {sets} WHERE id = ?", (*cols.values(), alarm_id))
+
+
+def get_alarm(alarm_id):
+    with connect() as con:
+        row = con.execute("SELECT * FROM alarms WHERE id = ?", (alarm_id,)).fetchone()
+    return dict(row) if row else None

@@ -9,7 +9,10 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from apps.safety import db
-from apps.safety.config import SETTINGS, SOURCE_KINDS, SR_MODES, ensure_dirs
+from datetime import datetime
+
+from apps.safety.clips import clean_old_clips
+from apps.safety.config import CLIP_DIR, FP_REASONS, SETTINGS, SOURCE_KINDS, SR_MODES, ensure_dirs
 from apps.safety.sources import probe, save_upload
 from apps.safety.worker import Worker
 
@@ -27,10 +30,21 @@ class Settings(BaseModel):
     sr_mode: str
 
 
+class Ack(BaseModel):
+    by: str
+
+
+class Verdict(BaseModel):
+    verdict: str
+    reason: str | None = None
+    note: str | None = None
+
+
 @asynccontextmanager
 async def lifespan(app):
     ensure_dirs()
     db.init_db()
+    clean_old_clips()
     yield
 
 
@@ -121,3 +135,53 @@ async def ws(websocket: WebSocket):
 @app.get("/live")
 def live():
     return FileResponse(LIVE_HTML)
+
+
+def now_text():
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def existing_alarm(alarm_id):
+    alarm = db.get_alarm(alarm_id)
+    if alarm is None:
+        raise HTTPException(404, f"경보 #{alarm_id}가 없어요")
+    return alarm
+
+
+def check_verdict(v):
+    if v.verdict not in ("tp", "fp"):
+        raise HTTPException(400, "verdict는 tp(정탐) 또는 fp(오탐)")
+    if v.verdict == "fp" and v.reason not in FP_REASONS:
+        raise HTTPException(400, f"오탐은 사유가 필요해요: {FP_REASONS}")
+    if v.reason == "기타" and not v.note:
+        raise HTTPException(400, "사유가 '기타'면 내용(note)을 적어 주세요")
+
+
+@app.get("/api/reasons")
+def reasons():
+    return FP_REASONS
+
+
+@app.post("/api/alarms/{alarm_id}/ack")
+def ack(alarm_id: int, a: Ack):
+    existing_alarm(alarm_id)
+    db.update(alarm_id, ack_at=now_text(), ack_by=a.by)
+    return db.get_alarm(alarm_id)
+
+
+@app.post("/api/alarms/{alarm_id}/verdict")
+def verdict(alarm_id: int, v: Verdict):
+    existing_alarm(alarm_id)
+    check_verdict(v)
+    db.update(alarm_id, verdict=v.verdict, reason=v.reason if v.verdict == "fp" else None,
+              note=v.note, verdict_at=now_text())
+    return db.get_alarm(alarm_id)
+
+
+@app.get("/api/alarms/{alarm_id}/clip")
+def clip(alarm_id: int):
+    alarm = existing_alarm(alarm_id)
+    path = CLIP_DIR / (alarm["clip"] or "")
+    if not alarm["clip"] or not path.is_file():
+        raise HTTPException(404, "클립이 없거나 아직 녹화 중이에요 (경보 후 약 5초)")
+    return FileResponse(path, media_type="video/mp4")
