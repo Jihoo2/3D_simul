@@ -48,3 +48,10 @@ def forget_old(people, frame_no, fps):
     limit = round(FORGET_SEC * fps)
     for pid in [k for k, v in people.items() if frame_no - v["last"] > limit]:
         del people[pid]
+
+
+def lost_pid(people, frame_no, fps, sec=2.0):
+    """최근 sec초 안에 보였다가 지금 안 보이는 사람 중 가장 최근 사람의 ID. 없으면 None."""
+    cands = [(p["last"], pid) for pid, p in people.items()
+             if p["box"] is not None and 0 < frame_no - p["last"] <= sec * fps]
+    return max(cands)[1] if cands else None

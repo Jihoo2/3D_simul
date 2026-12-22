@@ -53,3 +53,13 @@ def tick_missing(people, active, fps):
 def worst_event(people):
     events = {p["event"] for p in people.values()}
     return "fall" if "fall" in events else ("floor" if "floor" in events else None)
+
+
+# --- 회전 재검출 상태 제한 (실험 B, ROT_STATE=1): 넘어지던 사람만 다시 찾는다 ---
+ROT_STATE = os.environ.get("ROT_STATE", "0") == "1"
+
+
+def is_falling(p):
+    """직전 화면 상태가 NORMAL이 아니면(FALLING/DOWN) True."""
+    s = p["shown"][-1] if len(p["shown"]) else None
+    return s is not None and s != 0

@@ -17,8 +17,9 @@ from fallguard.classify import WEIGHTS
 from fallguard.model import load_model
 from fallguard.person import FILL_GAPS, new_person, tick_missing, update_person
 from sim3d.enhance import load_sr, resolve_sr, upscale
-from sim3d.pose import POSE, tracked_people
-from sim3d.track import TRACKER, forget_old, get_person
+from sim3d.pose import POSE, ROTATE, rescue_lost, tracked_people
+from fallguard.person import ROT_STATE, is_falling
+from sim3d.track import TRACKER, forget_old, get_person, lost_pid
 
 DEGRADE = os.environ.get("DEGRADE")
 JPEG_QUALITY = 60
@@ -55,6 +56,11 @@ def video_events(folder, model, device, sr_mode):
     for i, frame in enumerate(frames):
         big = upscale(sr, frame) if sr else frame
         found = tracked_people(pose.track(big, imgsz=960, conf=0.25, persist=True, tracker=TRACKER, verbose=False)[0])
+        lost = lost_pid(people, i, fps) if ROTATE and not found else None   # [실험] 회전 재검출
+        if lost is not None and (not ROT_STATE or is_falling(people[lost])):   # [B] 넘어지던 사람만
+            found = rescue_lost(pose, big, lost, people[lost]["box"])
+            if found:
+                print(f"[rot] {folder.parent.name}/{folder.name} {i}")   # 진단: 어느 영상에서 회복했는지
         active = {f[0] for f in found}
         for pid, box, xy, conf in found:
             p = get_person(people, pid, box, i, fps, active, lambda: new_person(fps))

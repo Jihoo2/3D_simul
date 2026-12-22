@@ -35,6 +35,9 @@ def cached_sr(name, device):
 
 import numpy as np
 from sim3d.smooth import new_filter, one_euro
+from sim3d.pose import ROTATE, rescue_lost
+from sim3d.track import lost_pid
+from fallguard.person import ROT_STATE, is_falling
 from fallguard.classify import MIN_VISIBLE
 MIN_3D = 5      # 3D 멈춤 기준: 보이는 관절이 이보다 적으면 마지막 자세 유지 (손만 보이는 경우 등)
 HOLD_SEC = 0.5  # 화면 유지 시간: 검출이 잠깐 빠져도 깜빡이지 않게
@@ -103,6 +106,9 @@ class Worker:
         result = pose.track(big, imgsz=960, conf=0.25, persist=True, tracker=TRACKER, verbose=False)[0]
         k = frame.shape[1] / big.shape[1]
         found = [(pid, box * k, xy * k, conf) for pid, box, xy, conf in tracked_people(result)]
+        lost = lost_pid(people, frame_no, fps) if ROTATE and not found else None   # [실험] 회전 재검출
+        if lost is not None and (not ROT_STATE or is_falling(people[lost])):   # [B] 넘어지던 사람만
+            found = [(q, b * k, x * k, c) for q, b, x, c in rescue_lost(pose, big, lost, people[lost]["box"] / k)]
         active = {f[0] for f in found}
         img, s = to_send_size(frame)
         infos = []
