@@ -44,8 +44,9 @@
       <p id="fps-warn" class="warn" hidden>고해상도 변환 때문에 처리 속도가 낮아요. 경보 판단은 계속되지만 화면이 끊겨 보일 수 있어요.</p>
     </div>
     <div class="side-col">
-      <div class="card"><div class="card-head"><b>3D 캐릭터</b><span class="grow"></span><span class="muted small">S5에서 연결</span></div>
-        <div class="placeholder">Three.js 캐릭터 자리</div></div>
+      <div class="card"><div class="card-head"><b>3D 캐릭터</b><span class="grow"></span><span class="muted small" id="char-id">사람 없음</span></div>
+        <div id="char" class="char" role="img" aria-label="선택한 사람의 관절을 따라 움직이는 3D 인형"></div>
+        <div class="views" role="group" aria-label="3D 시점"><button data-view="front">정면</button><button data-view="top">위</button><button data-view="side">측면</button></div></div>
       <div class="card"><div class="card-head"><b>사람별 상태</b></div><ul id="people" class="list"><li class="muted">분석 전</li></ul></div>
       <div class="card"><div class="card-head"><b>최근 경보</b><span class="grow"></span><button class="link" data-tab="alarms">전체 보기</button></div>
         <ul id="recent" class="list"></ul></div>
@@ -91,6 +92,9 @@
   <div class="actions"><button id="btn-stop" class="ghost">정지</button><button id="btn-start" class="primary">분석 시작</button></div>
 </section>
 </main>
+<script type="importmap">{"imports": {"three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
 <script src="app.js"></script>
+<script type="module" src="viewer.js"></script>
 </body>
 </html>

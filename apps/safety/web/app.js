@@ -95,6 +95,7 @@ function onFrame(m) {
   $("t-sr").textContent = m.sr === "off" ? "끔" : m.sr;
   $("fps-warn").hidden = !(m.sr !== "off" && m.fps < LOW_FPS);
   renderPeople(m.people);
+  if (window.viewer) window.viewer.update(m.people);
 }
 function connectWs() {
   const ws = new WebSocket(`ws://${location.host}/ws`);
