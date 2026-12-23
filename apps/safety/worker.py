@@ -14,7 +14,7 @@ from apps.safety import db
 from apps.safety.clips import ClipRecorder
 from apps.safety.config import SETTINGS
 from apps.safety.sources import source_label, source_path
-from apps.safety.stream import frame_message, person_info, to_send_size
+from apps.safety.stream import entering_cut, frame_message, person_info, to_send_size
 from fallguard.alarm import flush_alarm
 from fallguard.classify import WEIGHTS
 from fallguard.draw import draw_banner, draw_label, draw_person
@@ -75,6 +75,11 @@ def blend_info(a, b, w, cur):
         out["root"] = [round(x * (1 - w) + y * w, 3) for x, y in zip(a["root"], b["root"])]
     out["live"], out["pred"] = FILL_ALPHA, False
     return out
+
+
+def view_p(p, mask):
+    """[화면 전용] 그리기용 사람 정보: 등장 직후 하체가 안 보이면 상태를 WAIT(None)로 바꾼 복사본 (원래 p는 그대로)."""
+    return {**p, "shown": [None]} if entering_cut(p, mask) else p
 
 
 def grounded(pose):
@@ -182,9 +187,9 @@ class Worker:
                 self.emit_alarm(started, p, source)
             self.track_floor(p, fps)
             mask = conf >= KPT_CONF
-            if p["shown"][-1] is not None:
-                draw_person(img, box * s, xy * s, mask, p["shown"][-1])
-            draw_label(img, box * s, p["label"], p)
+            if view_p(p, mask)["shown"][-1] is not None:
+                draw_person(img, box * s, xy * s, mask, view_p(p, mask)["shown"][-1])
+            draw_label(img, box * s, p["label"], view_p(p, mask))
             lifted = self.stable_3d(p, lift_person(lifter, p["buffer"], device), mask, frame_no, fps)
             p["seen"] = (xy, mask, lifted)
             info = person_info(p, box * s, xy * s, mask, lifted)
@@ -405,9 +410,9 @@ class Worker:
             if gap > HOLD_SEC * fps and pred is None:
                 continue
             if gap <= HOLD_SEC * fps:
-                if p["shown"][-1] is not None:
-                    draw_person(img, p["box"] * s, xy * s, mask, p["shown"][-1])
-                draw_label(img, p["box"] * s, p["label"], p)
+                if view_p(p, mask)["shown"][-1] is not None:
+                    draw_person(img, p["box"] * s, xy * s, mask, view_p(p, mask)["shown"][-1])
+                draw_label(img, p["box"] * s, p["label"], view_p(p, mask))
             info = person_info(p, p["box"] * s, xy * s, mask, shown or lifted)
             info["live"], info["pred"] = False, pred is not None
             info["root"] = p.get("root")

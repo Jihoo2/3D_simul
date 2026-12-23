@@ -20,8 +20,21 @@ def encode_jpeg(img):
     return base64.b64encode(buf).decode()
 
 
+ENTER_FRAMES = 75   # 새로 나타난 사람: 이 프레임 수(약 3초) 동안은 DOWN을 WAIT로 표시
+
+
+def entering_cut(p, mask):
+    """[화면 전용] 서 있거나 넘어지는 모습을 아직 본 적 없는 새 사람이 등장 후 약 3초 안이면 True.
+    카메라 바로 앞으로 들어오는 사람이 잠깐 쓰러짐으로 판정되는 표시를 막는다.
+    3초가 지나도 DOWN이면 원래부터 쓰러져 있던 사람이므로 그대로 DOWN 표시. (판정·경보는 그대로)"""
+    seen_up = any(s in (0, 1) for s in p["shown"] if s is not None)
+    return not seen_up and len(p["shown"]) < ENTER_FRAMES
+
+
 def person_info(p, box, xy, mask, lifted=None):
     state = p["shown"][-1]
+    if entering_cut(p, mask):
+        state = None          # [화면 전용] 등장 직후 하체가 안 보이면 DOWN 대신 WAIT (판정·경보는 그대로)
     info = {"id": p["label"], "state": NAMES[state] if state is not None else "WAIT", "event": p["event"],
             "box": [round(float(v), 1) for v in box],
             "kpts": [[round(float(x), 1), round(float(y), 1), bool(m)] for (x, y), m in zip(xy, mask)]}
