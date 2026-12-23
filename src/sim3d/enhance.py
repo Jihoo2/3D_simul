@@ -1,4 +1,9 @@
-"""고해상도 변환 부품: 저해상도 프레임을 키워서 검출기에 넘긴다 (끄면 쓰지 않음)."""
+"""고해상도 변환 부품: 저해상도 프레임을 키워서 검출기에 넘긴다 (끄면 쓰지 않음).
+속도 개선(RESULTS 28): 결과 이미지는 그대로, 계산 방법만 바꾼다. 환경변수로 끄고 비교 가능.
+- SR_CUDNN_BENCH=1 (기본 끔): cuDNN이 가장 빠른 합성곱 방법을 골라 둠. sr −1 ms뿐이고 전역 설정이라 미채택
+- SR_GPU_IO=1 (기본 켬, 채택): sr 33 → 20 ms, 결과 픽셀 동일. 0~255 변환·채널 순서를 GPU에서 하고 uint8만 주고받음 (CPU 실수 계산·전송량 1/4)"""
+import os
+
 import cv2
 import numpy as np
 import torch
@@ -10,6 +15,8 @@ MODELS = {"x4v3": "realesr-general-x4v3.pth"}
 MODEL_DIR = paths.ROOT / "models" / "sr"
 AUTO_MODEL = "x4v3"
 AUTO_MAX_HEIGHT = 360   # 자동 모드: 입력 세로가 이보다 작으면 변환을 켠다
+CUDNN_BENCH = os.environ.get("SR_CUDNN_BENCH", "0") == "1"   # 기본 끔: 이득 1 ms뿐, 전역이라 YOLO·GRU 결과도 바뀔 수 있음
+GPU_IO = os.environ.get("SR_GPU_IO", "1") != "0"
 
 
 def resolve_sr(mode, height):
@@ -22,19 +29,36 @@ def resolve_sr(mode, height):
 
 
 def load_sr(name, device):
+    torch.backends.cudnn.benchmark = CUDNN_BENCH   # 전역 설정 (YOLO도 입력 크기가 고정이라 같이 이득)
     desc = ModelLoader().load_from_file(str(MODEL_DIR / MODELS[name])).to(device).eval()
     half = device == "cuda" and desc.supports_half
     return (desc.half() if half else desc), half, device
 
 
 def to_tensor(img, half, device):
+    if GPU_IO:
+        return to_tensor_gpu(img, half, device)
     x = torch.from_numpy(np.ascontiguousarray(img[:, :, ::-1])).permute(2, 0, 1)[None].float() / 255
     return x.to(device).half() if half else x.to(device)
 
 
+def to_tensor_gpu(img, half, device):
+    """uint8 그대로 GPU로 보낸 뒤 BGR→RGB·0~1 변환 (to_tensor와 같은 값)."""
+    x = torch.from_numpy(np.ascontiguousarray(img)).to(device)[:, :, [2, 1, 0]].permute(2, 0, 1)[None].float() / 255
+    return x.half() if half else x
+
+
 def to_image(y):
+    if GPU_IO:
+        return to_image_gpu(y)
     out = y[0].float().clamp(0, 1).permute(1, 2, 0).cpu().numpy()[:, :, ::-1]
     return (out * 255).round().astype(np.uint8)
+
+
+def to_image_gpu(y):
+    """0~255 반올림·RGB→BGR을 GPU에서 하고 uint8만 CPU로 (to_image와 같은 값)."""
+    out = (y[0].float().clamp(0, 1) * 255).round().to(torch.uint8)
+    return out[[2, 1, 0]].permute(1, 2, 0).contiguous().cpu().numpy()
 
 
 def upscale(sr, img):
