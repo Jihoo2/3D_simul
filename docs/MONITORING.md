@@ -39,3 +39,21 @@ judge와 view3d를 나눈 이유: 화면용 3D가 판정 속도를 잡아먹지 
 - label에 사람 ID·시간처럼 계속 늘어나는 값을 넣지 않는다
 - 실험은 데모 영상과 IP 카메라로만 한다. 최종 시험 데이터(final_test)는 쓰지 않는다
 - Discord Webhook URL은 Grafana에만 넣는다 (저장소·문서·캡처 금지)
+
+## 실행
+    # 서버 전용 터미널: 0.0.0.0으로 띄워야 Docker의 Prometheus가 접속 가능 (127.0.0.1이면 connection refused)
+    cd ~/3D_simul && conda activate yolo && PYTHONPATH=src:. uvicorn apps.safety.server:app --host 0.0.0.0 --port 8100
+    # 작업 터미널: Prometheus·Grafana (최초 1회 monitoring/.env에 GRAFANA_ADMIN_PASSWORD=... 작성, 저장소에 올리지 않음)
+    docker compose -f monitoring/compose.yaml up -d
+    # 끄기 (데이터 유지)
+    docker compose -f monitoring/compose.yaml stop
+- Prometheus 수집 상태: http://localhost:9190/targets (prometheus·safety 모두 UP)
+- Grafana: http://localhost:3100 → Dashboards → 3D_simul → 3D_simul 산업안전 모니터링
+- 대시보드 수정: scripts/build_dashboard.py를 고치고 실행 → 10초 안에 자동 반영
+
+## 문제 해결
+| 현상 | 원인 | 해결 |
+|---|---|---|
+| safety DOWN, connection refused | uvicorn이 127.0.0.1로 실행됨 | --host 0.0.0.0으로 다시 실행 |
+| p95가 버킷 경계값(예: 99 ms)에 붙음 | 버킷 간격이 넓어 칸 안에서 비율로 추정 | metrics.py BUCKETS를 실제 값 근처로 촘촘히 |
+| 패널이 비어 있음 | 분석 중이 아니거나 1분이 지남 (rate[1m]) | 분석 실행 중에 확인 |

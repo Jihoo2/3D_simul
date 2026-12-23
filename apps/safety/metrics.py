@@ -5,7 +5,7 @@ from prometheus_client import Counter, Gauge, Histogram
 
 STAGES = ("sr", "pose", "judge", "view3d", "total")   # 고해상도 변환 · 사람 검출 · 판정 · 화면(3D·그리기) · 프레임 전체
 LEVELS = ("fall", "floor")                            # 경보 단계 (fallguard.alarm)
-BUCKETS = (.005, .01, .02, .033, .05, .1, .2, .5, 1, 2)   # .033 = 30fps 한계
+BUCKETS = (.005, .01, .02, .033, .04, .05, .06, .07, .08, .09, .1, .125, .15, .2, .3, .5, 1, 2)   # .033 = 30fps, .04 = 25fps 한계. p95가 정확하려면 실제 값 근처를 촘촘히
 
 RUNNING = Gauge("safety_running", "M01 분석 중이면 1")
 SOURCE_UP = Gauge("safety_source_up", "M01 입력(카메라·파일)을 읽고 있으면 1")
