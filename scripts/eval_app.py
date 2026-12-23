@@ -16,7 +16,7 @@ from fallguard.alarm import flush_alarm
 from fallguard.classify import WEIGHTS
 from fallguard.model import load_model
 from fallguard.person import FILL_GAPS, new_person, tick_missing, update_person
-from sim3d.enhance import load_sr, resolve_sr, upscale
+from sim3d.enhance import SR_EVERY, load_sr, resolve_sr, upscale_frame
 from sim3d.pose import POSE, rescue_lost, rotate_on, tracked_people
 from fallguard.person import ROT_STATE, is_falling
 from sim3d.track import TRACKER, forget_old, get_person, lost_pid
@@ -54,7 +54,7 @@ def video_events(folder, model, device, sr_mode):
     sr = cached_sr(sr_name, device) if sr_name else None
     pose, people, events = YOLO(POSE), {}, set()
     for i, frame in enumerate(frames):
-        big = upscale(sr, frame) if sr else frame
+        big = upscale_frame(sr, frame, i) if sr else frame
         found = tracked_people(pose.track(big, imgsz=960, conf=0.25, persist=True, tracker=TRACKER, verbose=False)[0])
         lost = lost_pid(people, i, fps) if rotate_on(sr_name) and not found else None   # 회전 재검출 (저해상도에서만)
         if lost is not None and (not ROT_STATE or is_falling(people[lost])):   # [B] 넘어지던 사람만
@@ -82,7 +82,7 @@ def main(sr_mode):
         events, sr_name = video_events(folder, model, device, sr_mode)
         tally(table, folder.name, events)
         used.add(sr_name or "끔")
-    print(f"[app] 입력 {'열화 ' + DEGRADE if DEGRADE else '원본'}, 고해상도 변환 {sorted(used)}, 빈 프레임 채우기 {FILL_GAPS}")
+    print(f"[app] 입력 {'열화 ' + DEGRADE if DEGRADE else '원본'}, 고해상도 변환 {sorted(used)} (SR_EVERY={SR_EVERY}), 빈 프레임 채우기 {FILL_GAPS}")
     report("app", table)
 
 

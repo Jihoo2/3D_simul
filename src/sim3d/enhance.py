@@ -17,6 +17,8 @@ AUTO_MODEL = "x4v3"
 AUTO_MAX_HEIGHT = 360   # 자동 모드: 입력 세로가 이보다 작으면 변환을 켠다
 CUDNN_BENCH = os.environ.get("SR_CUDNN_BENCH", "0") == "1"   # 기본 끔: 이득 1 ms뿐, 전역이라 YOLO·GRU 결과도 바뀔 수 있음
 GPU_IO = os.environ.get("SR_GPU_IO", "1") != "0"
+SR_EVERY = int(os.environ.get("SR_EVERY", "1"))   # 실험(RESULTS 29): N프레임마다 변환, 사이 프레임은 같은 배율 bicubic. 1 = 매 프레임
+SR_EVERY = int(os.environ.get("SR_EVERY", "1"))   # 실험(RESULTS 29): N프레임마다 변환, 사이 프레임은 같은 배율 bicubic. 1 = 매 프레임
 
 
 def resolve_sr(mode, height):
@@ -65,3 +67,25 @@ def upscale(sr, img):
     desc, half, device = sr
     with torch.no_grad():
         return to_image(desc(to_tensor(img, half, device)))
+
+
+def cubic(sr, img):
+    """변환 모델과 같은 배율로 bicubic 확대 (모델 없이, 거의 공짜)."""
+    s = sr[0].scale
+    return cv2.resize(img, None, fx=s, fy=s, interpolation=cv2.INTER_CUBIC)
+
+
+def upscale_frame(sr, img, frame_no):
+    """앱·평가 공통: SR_EVERY 프레임마다 변환 모델, 나머지는 bicubic. 검출기는 항상 지금 프레임을 본다."""
+    return upscale(sr, img) if frame_no % SR_EVERY == 0 else cubic(sr, img)
+
+
+def cubic(sr, img):
+    """변환 모델과 같은 배율로 bicubic 확대 (모델 없이, 거의 공짜)."""
+    s = sr[0].scale
+    return cv2.resize(img, None, fx=s, fy=s, interpolation=cv2.INTER_CUBIC)
+
+
+def upscale_frame(sr, img, frame_no):
+    """앱·평가 공통: SR_EVERY 프레임마다 변환 모델, 나머지는 bicubic. 검출기는 항상 지금 프레임을 본다."""
+    return upscale(sr, img) if frame_no % SR_EVERY == 0 else cubic(sr, img)

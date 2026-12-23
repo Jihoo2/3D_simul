@@ -20,7 +20,7 @@ from fallguard.classify import WEIGHTS
 from fallguard.draw import draw_banner, draw_label, draw_person
 from fallguard.model import load_model
 from fallguard.person import new_person, update_person, worst_event
-from sim3d.enhance import load_sr, resolve_sr, upscale
+from sim3d.enhance import load_sr, resolve_sr, upscale_frame
 from sim3d.lift import LIFT_WEIGHTS, lift_person, load_lifter
 from sim3d.pose import KPT_CONF, POSE, tracked_people
 from sim3d.track import TRACKER, forget_old, get_person
@@ -175,7 +175,7 @@ class Worker:
         t0 = time.perf_counter()
         sr_name = resolve_sr(SETTINGS["sr_mode"], frame.shape[0])
         sr = cached_sr(sr_name, device) if sr_name else None
-        big = upscale(sr, frame) if sr else frame
+        big = upscale_frame(sr, frame, frame_no) if sr else frame
         t1 = time.perf_counter()
         result = pose.track(big, imgsz=960, conf=0.25, persist=True, tracker=TRACKER, verbose=False)[0]
         k = frame.shape[1] / big.shape[1]
