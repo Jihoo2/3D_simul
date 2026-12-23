@@ -10,6 +10,10 @@ import train_seq as ts
 from sim3d import paths
 from sim3d.kpt_seq import FLIP_IDX
 from sim3d.lift import T_LIFT, Lifter, lift_features, split_output
+from sim3d.occlusion import visible
+
+OCC_PROB, OCC_KEEP = 0.0, 0.15   # --occ: 몸 가려짐을 넣을 학습 샘플 비율 / 가려져도 검출기가 맞히는 비율
+EVAL_OCC = False                 # 평가셋에 가려짐 적용 (v1·v2 비교용)
 
 OUT = paths.ROOT / "runs" / "lift"
 UP = np.array([0, 0, 1.0])
@@ -41,6 +45,12 @@ def flip_sample(xy, mask, j3):
     return xy[:, FLIP_IDX], mask[:, FLIP_IDX], j3[FLIP_IDX] * [-1, 1, 1]
 
 
+def occlude(rng, mask, win, camera):
+    """몸에 가려진 관절을 '안 보임'으로 바꾼다 (일부는 검출기가 추측해 맞히듯 남김)."""
+    hidden = ~visible(win, camera[0]) & (rng.random(mask.shape) >= OCC_KEEP)
+    return mask & ~hidden
+
+
 def make_sample(rng, clips, names, augment):
     kpts, states = clips[names[rng.integers(len(names))]]
     end = int(rng.integers(len(kpts)))
@@ -48,6 +58,8 @@ def make_sample(rng, clips, names, augment):
     camera = ts.random_camera(rng, kpts[:, 11:13, :2].mean((0, 1)))
     xy, mask = ts.project(win, camera)
     j3, height = target_3d(win[-1], camera)
+    if (augment and rng.random() < OCC_PROB) or (not augment and EVAL_OCC):
+        mask = occlude(rng, mask, win, camera)
     if augment:
         xy, mask = ts.add_noise(rng, xy, mask), ts.drop_points(rng, mask)
         if rng.random() < 0.5:
@@ -102,6 +114,8 @@ def report(model, Xva, Yva, Sva, Ytr, device):
 
 
 def main(a):
+    global OCC_PROB, EVAL_OCC
+    OCC_PROB = a.occ
     device = "cuda" if torch.cuda.is_available() else "cpu"
     clips = ts.load_clips()
     names = sorted(clips)
@@ -113,6 +127,10 @@ def main(a):
     model = Lifter().to(device)
     train(model, Xtr, Ytr, a.epochs, device)
     report(model, Xva, Yva, Sva, Ytr, device)
+    EVAL_OCC = True
+    Xvo, Yvo, Svo = make_set(clips, val_names, a.n_val, a.seed + 1, False)
+    print("[lift] --- 가려짐 시험셋 ---")
+    report(model, Xvo, Yvo, Svo, Ytr, device)
     (OUT / a.name).mkdir(parents=True, exist_ok=True)
     torch.save({"model": model.state_dict(), "t": T_LIFT}, OUT / a.name / "best.pt")
     print(f"[lift] → {OUT / a.name / 'best.pt'}")
@@ -125,4 +143,5 @@ if __name__ == "__main__":
     p.add_argument("--n-val", type=int, default=20000)
     p.add_argument("--epochs", type=int, default=30)
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--occ", type=float, default=0.0, help="몸 가려짐을 넣을 학습 샘플 비율 (0~1)")
     main(p.parse_args())
