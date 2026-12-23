@@ -189,6 +189,15 @@ def clip(alarm_id: int):
     return FileResponse(path, media_type="video/mp4")
 
 
+@app.get("/api/alarms/{alarm_id}/pose")
+def pose(alarm_id: int):
+    """경보 클립과 같은 프레임 순서의 3D 기록 (다시 보기용). 옛 경보는 없음."""
+    path = CLIP_DIR / f"{alarm_id}.json"
+    if not path.is_file():
+        raise HTTPException(404, "3D 기록 없음")
+    return FileResponse(path, media_type="application/json")
+
+
 @app.get("/api/alarms/{alarm_id}")
 def alarm(alarm_id: int):
     return existing_alarm(alarm_id)

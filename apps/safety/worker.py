@@ -1,5 +1,6 @@
 """백그라운드 분석: 입력을 열어 한 프레임씩 검출·추적·판단하고, 최신 화면과 경보를 내놓는다.
 데모(scripts/demo_multi.py)·앱 평가(scripts/eval_app.py)와 같은 엔진·판단 함수를 쓴다."""
+import os
 import threading
 import time
 from datetime import datetime
@@ -54,7 +55,26 @@ LOW_HIP = 0.6        # [화면 전용] 골반이 이보다 낮을 때만 '실제
 LYING_CUTOFF, LYING_BETA = 0.3, 0.3   # [화면 전용] 누운 동안 3D 필터: 강하게 (거의 안 움직이니까)
 RECENT_FRAMES = 30   # [화면 전용] "최근" = 마지막 30프레임(약 1초)
 
+LOCK_ON = os.environ.get("FOOT_LOCK", "1") != "0"   # 딛는 발 고정 (화면 전용)
+LOCK_SWITCH, LOCK_MAX, LOCK_FADE = 0.6, 0.5, 0.85
+LOCK_KEEP = float(os.environ.get("LOCK_KEEP", "1.0"))     # 발을 바꿀 때 남기는 보정량 비율 (1 = 점프 없음)
+LOCK_DECAY = float(os.environ.get("LOCK_DECAY", "0.995"))  # 매 프레임 보정량을 이만큼만 남김 (실제 위치로 서서히)
+DELAY_SEC = float(os.environ.get("DELAY", "0.7"))   # [화면 전용] 화면을 이만큼 늦게 보내고 끊긴 3D를 앞뒤 실제 자세로 채움 (0 = 끔)
+SMOOTH_K, SMOOTH_SIGMA = 3, 1.5                     # 앞뒤로 보는 프레임 수 / 가우시안 폭 (프레임)
+FILL_ALPHA = 0.9                                    # 채운 프레임 캐릭터 불투명도
+RECOVER, BLEND = (1, 0) if DELAY_SEC > 0 else (3, 5)   # 지연 없을 때만: 예측 → 관측 복귀 조건 / 섞어 넘어가는 프레임
 GROUND_GAP = 0.08   # 가장 낮은 관절(발목 등)이 바닥 위에 있는 높이 (m)
+
+
+def blend_info(a, b, w, cur):
+    """[화면 전용] 끊긴 구간 채우기: 앞 실제 자세 a와 뒤 실제 자세 b를 w(0~1) 비율로 잇는다."""
+    out = dict(cur if cur is not None else b)
+    out["kpts3d"] = [[round(x * (1 - w) + y * w, 3) for x, y in zip(ja, jb)] for ja, jb in zip(a["kpts3d"], b["kpts3d"])]
+    out["hip_h"] = round(a["hip_h"] * (1 - w) + b["hip_h"] * w, 3)
+    if a.get("root") and b.get("root"):
+        out["root"] = [round(x * (1 - w) + y * w, 3) for x, y in zip(a["root"], b["root"])]
+    out["live"], out["pred"] = FILL_ALPHA, False
+    return out
 
 
 def grounded(pose):
@@ -180,25 +200,49 @@ class Worker:
         return img, infos, sr_name
 
     def stable_3d(self, p, lifted, mask, frame_no, fps):
-        """화면용 3D: 관절이 충분히 보이면 One Euro로 거르고, 가려지면 마지막 자세에서 멈춘다."""
-        if lifted is None or mask.sum() < MIN_3D or self.upside_down(p, lifted):
+        """[화면 전용] 3D 자세: 잘 잡히면 변환기 결과(필터), 아니면 낙상 모션 매칭 예측이나 마지막 자세.
+        예측 중에는 RECOVER프레임 연속 잘 잡혀야 관측으로 돌아가고(번갈아 튀는 것 방지),
+        돌아갈 때는 BLEND프레임 동안 마지막에 보인 자세에서 섞어 넘어간다."""
+        good = lifted is not None and mask.sum() >= MIN_3D and not self.upside_down(p, lifted)
+        p["good_run"] = p.get("good_run", 0) + 1 if good else 0
+        live = self.live_pose(p, lifted, frame_no, fps) if good else None   # 필터는 잘 잡힌 프레임마다 갱신
+        if live is not None and (not p.get("pred3d") or p["good_run"] >= RECOVER):
+            if not p.get("live3d", True):
+                p["blend_from"], p["blend_left"] = p.get("shown3d"), BLEND
+            p["live3d"], p["pred3d"], p["gap_match"], p["good_at"] = True, False, None, frame_no
+            p.setdefault("hist3d", deque(maxlen=GAP_K)).append(live)   # 예측 기준: 화면에 보여 준 관측 자세만
+            out = self.blend(p, live)
+        else:
             p["live3d"] = False
             pred = self.gap_pose(p, (frame_no - p.get("good_at", frame_no)) / fps)
             p["pred3d"] = pred is not None
-            return grounded(pred or p.get("pose3d"))
-        p["live3d"], p["pred3d"], p["gap_match"], p["good_at"] = True, False, None, frame_no
+            out = pred or p.get("shown3d") or p.get("pose3d")
+        p["shown3d"] = grounded(out)
+        return p["shown3d"]
+
+    def live_pose(self, p, lifted, frame_no, fps):
+        """변환기 결과를 One Euro로 거른다. 누운 채 몸 방향이 갑자기 뒤집히면 이 프레임은 무시."""
         joints, hip_h = lifted
         lying = hip_h < LOW_HIP and falling_recently(p)
         if lying and p.get("pose3d") is not None and flipped(p["pose3d"][0], joints):
-            return grounded(p["pose3d"])                     # 누운 채 몸 방향이 갑자기 뒤집히면 이 프레임은 무시
+            return p["pose3d"]
         f = p.setdefault("euro3d", new_filter())
         dt = max(frame_no - p.get("euro_at", frame_no - 1), 1) / fps
         p["euro_at"] = frame_no
-        params = (LYING_CUTOFF, LYING_BETA) if lying else ()
+        down = p["shown"][-1] == 2                       # 강한 필터는 DOWN이 된 뒤에만 (넘어지는 중에는 빨리 따라가게)
+        params = (LYING_CUTOFF, LYING_BETA) if lying and down else ()
         out = one_euro(f, np.append(joints.ravel(), hip_h), dt, *params)
-        p["pose3d"] = grounded((out[:-1].reshape(17, 3), float(out[-1])))   # 어디서 읽어도 바닥에 닿은 값
-        p.setdefault("hist3d", deque(maxlen=GAP_K)).append(p["pose3d"])
-        return grounded(p["pose3d"])
+        p["pose3d"] = grounded((out[:-1].reshape(17, 3), float(out[-1])))
+        return p["pose3d"]
+
+    def blend(self, p, pose):
+        """예측·멈춤 → 관측으로 돌아온 직후: 마지막에 보인 자세에서 새 자세로 몇 프레임에 걸쳐 섞는다."""
+        left, src = p.get("blend_left", 0), p.get("blend_from")
+        if not left or src is None:
+            return pose
+        p["blend_left"] = left - 1
+        w = left / (BLEND + 1)
+        return src[0] * w + pose[0] * (1 - w), src[1] * w + pose[1] * (1 - w)
 
     def upside_down(self, p, lifted):
         """[화면 전용] 넘어지는 중인데 2D에서 머리가 골반보다 아래(높은 카메라 + 카메라 쪽으로 눕기)이고,
@@ -252,7 +296,101 @@ class Worker:
         p["root_at"] = frame_no
         out = one_euro(f, point, dt, ROOT_CUTOFF, ROOT_BETA)
         p["root"] = [round(float(out[0]), 3), round(float(np.clip(out[1], 0.5, 20.0)), 3)]
+        return self.lock_foot(p, lifted, xy, mask) if LOCK_ON else p["root"]
+
+    def lock_foot(self, p, lifted, xy, mask):
+        """[화면 전용] 걷는 동안 딛는 발이 미끄러지지 않게 위치(root)를 보정한다.
+        딛는 발 = 2D 발목이 덜 움직이는 쪽 (반대쪽이 확실히 느려질 때만 바꿈).
+        딛는 동안은 그 발의 바닥 위치가 그대로이도록 root를 맞추고,
+        발을 바꿀 때마다 보정량을 줄여 실제 위치에서 멀어지지 않게 한다."""
+        lk = p.setdefault("lock", {"foot": None, "anchor": None, "off": np.zeros(2), "prev": None})
+        root = np.array(p["root"], float)
+        if not (p["shown"][-1] == 0 and mask[15] and mask[16]):      # NORMAL이고 두 발목이 보일 때만
+            lk.update(foot=None, prev=None)
+            lk["off"] = lk["off"] * LOCK_FADE
+            p["root"] = [round(float(v), 3) for v in root + lk["off"]]
+            return p["root"]
+        joints = lifted[0]
+        ank = np.asarray(xy, float)[[15, 16]]
+        speed = np.zeros(2) if lk["prev"] is None else np.linalg.norm(ank - lk["prev"], axis=1)
+        lk["prev"] = ank
+        foot = lk["foot"]
+        if foot is None or speed[1 - foot] < LOCK_SWITCH * speed[foot]:
+            foot = int(np.argmin(speed)) if foot is None else 1 - foot
+            lk["off"] = lk["off"] * LOCK_KEEP
+            cur = root + lk["off"]
+            j = joints[15 + foot]
+            lk["foot"], lk["anchor"] = foot, (j[0] + cur[0], j[2] - cur[1])   # 딛는 발의 바닥 위치
+        j = joints[15 + foot]
+        want = np.array([lk["anchor"][0] - j[0], j[2] - lk["anchor"][1]])
+        lk["off"] = np.clip(want - root, -LOCK_MAX, LOCK_MAX) * LOCK_DECAY
+        cur = root + lk["off"]
+        lk["anchor"] = (j[0] + cur[0], j[2] - cur[1])          # 줄인 만큼 기준점도 같이 옮김
+        p["root"] = [round(float(v), 3) for v in root + lk["off"]]
         return p["root"]
+
+    def send_delayed(self):
+        """[화면 전용] 지연 버퍼에서 가장 오래된 프레임을 끊긴 3D를 채워 보내고, 경보 클립에도 기록한다."""
+        img, infos, rate, ms, sr_name = self.delayed.popleft()
+        infos = self.smooth_centered(self.fill_gaps(infos))
+        self.publish(frame_message(img, infos, rate, ms, sr_name))
+        self.clips.add_frame(img, infos)
+        self.sent += 1
+
+    def smooth_centered(self, infos):
+        """[화면 전용] 지연 버퍼 덕분에 앞뒤를 다 보고 고르게: 관절·골반 높이를 앞뒤 SMOOTH_K프레임 가우시안 평균.
+        뒤쪽은 이미 보낸 값, 앞쪽은 버퍼 안의 실제 관측값. 위치(root)는 발 고정 값을 그대로 둔다."""
+        out = []
+        for info in infos:
+            pid = info["id"]
+            past = self.sent_3d.setdefault(pid, deque(maxlen=SMOOTH_K))
+            if "kpts3d" not in info:
+                out.append(info)
+                continue
+            future = [i for item in list(self.delayed)[:SMOOTH_K] for i in item[1]
+                      if i["id"] == pid and i.get("live") is True and "kpts3d" in i]
+            frames = list(past) + [(info["kpts3d"], info["hip_h"])] + [(i["kpts3d"], i["hip_h"]) for i in future]
+            center = len(past)
+            w = np.exp(-0.5 * ((np.arange(len(frames)) - center) / SMOOTH_SIGMA) ** 2)
+            w /= w.sum()
+            joints = sum(wi * np.asarray(k, float) for wi, (k, _) in zip(w, frames))
+            hip = float(sum(wi * h for wi, (_, h) in zip(w, frames)))
+            past.append((info["kpts3d"], info["hip_h"]))          # 평균에는 원래 값을 씀 (두 번 흐려지지 않게)
+            smooth = dict(info)
+            smooth["kpts3d"] = [[round(float(v), 3) for v in j] for j in joints]
+            smooth["hip_h"] = round(hip, 3)
+            raw = np.asarray(info["kpts3d"], float)
+            if info.get("state") == "NORMAL" and info.get("root"):   # 딛는 발(더 낮은 발목)의 바닥 위치는 평균 전 그대로
+                k = 15 if raw[15, 1] <= raw[16, 1] else 16
+                dx, dz = joints[k, 0] - raw[k, 0], joints[k, 2] - raw[k, 2]
+                rx, rz = info["root"]
+                smooth["root"] = [round(rx - dx, 3), round(rz + dz, 3)]
+            out.append(smooth)
+        return out
+
+    def fill_gaps(self, infos):
+        """3D가 끊긴(예측·멈춤·안 보임) 사람: 직전에 보낸 실제 자세와 버퍼 안 다음 실제 자세 사이를 잇는다.
+        끊김이 버퍼 길이의 2배보다 길면 그대로 둔다 (모션 매칭 예측)."""
+        limit = 2 * self.delay_n
+        self.last_live = {k: v for k, v in self.last_live.items() if self.sent - v[0] <= limit}
+        out = []
+        for pid in {i["id"] for i in infos} | set(self.last_live):
+            info = next((i for i in infos if i["id"] == pid), None)
+            if info is not None and info.get("live") is True and "kpts3d" in info:
+                self.last_live[pid] = (self.sent, info)
+                out.append(info)
+                continue
+            nxt = next(((k, i) for k, item in enumerate(self.delayed) for i in item[1]
+                        if i["id"] == pid and i.get("live") is True and "kpts3d" in i), None)
+            prev = self.last_live.get(pid)
+            if prev is None or nxt is None:
+                if info is not None:
+                    out.append(info)
+                continue
+            k, b = nxt
+            done = self.sent - prev[0]
+            out.append(blend_info(prev[1], b, done / (done + k + 1), info))
+        return out
 
     def draw_held(self, img, s, people, active, frame_no, fps):
         """잠깐 안 잡힌 사람: HOLD_SEC 동안 마지막 2D를 그리고, 넘어지던 사람이면 GAP_SEC까지 3D를 예측으로 이어 간다 (화면 전용)."""
@@ -262,14 +400,15 @@ class Worker:
             if pid in active or "seen" not in p or gap > max(HOLD_SEC, GAP_SEC) * fps:
                 continue
             xy, mask, lifted = p["seen"]
-            pred = self.gap_pose(p, (frame_no - p.get("good_at", p["last"])) / fps)
+            shown = self.stable_3d(p, None, mask, frame_no, fps)   # 관절 부족과 같은 경로 (복귀 조건·이어 붙이기 공유)
+            pred = shown if p.get("pred3d") else None
             if gap > HOLD_SEC * fps and pred is None:
                 continue
             if gap <= HOLD_SEC * fps:
                 if p["shown"][-1] is not None:
                     draw_person(img, p["box"] * s, xy * s, mask, p["shown"][-1])
                 draw_label(img, p["box"] * s, p["label"], p)
-            info = person_info(p, p["box"] * s, xy * s, mask, pred or lifted)
+            info = person_info(p, p["box"] * s, xy * s, mask, shown or lifted)
             info["live"], info["pred"] = False, pred is not None
             info["root"] = p.get("root")
             infos.append(info)
@@ -288,6 +427,8 @@ class Worker:
         fps = cap.get(cv2.CAP_PROP_FPS) or 30
         people, frame_no, rate = {}, 0, fps
         self.clips, self.open_alarms = ClipRecorder(fps), {}
+        self.delayed, self.delay_n, self.last_live, self.sent = deque(), round(DELAY_SEC * fps), {}, 0
+        self.sent_3d = {}
         while not self.stop_flag.is_set():
             ok, frame = cap.read()
             if not ok:
@@ -300,12 +441,15 @@ class Worker:
             img, infos, sr_name = self.process(frame, frame_no, fps, pose, model, lifter, device, people, source)
             elapsed = time.time() - t0
             rate = 0.9 * rate + 0.1 / max(elapsed, 1e-3)
-            self.publish(frame_message(img, infos, rate, elapsed * 1000, sr_name))
-            self.clips.add_frame(img)
+            self.delayed.append((img, infos, rate, elapsed * 1000, sr_name))   # 판단·경보는 이미 끝남, 화면만 늦게
+            if len(self.delayed) > self.delay_n:
+                self.send_delayed()
             frame_no += 1
             self.status["frames"] = frame_no
             if source["kind"] == "file":
                 time.sleep(max(0.0, 1 / fps - elapsed))
+        while self.delayed:
+            self.send_delayed()
         self.flush(people, fps, source)
         self.clips.finish()
         cap.release()
