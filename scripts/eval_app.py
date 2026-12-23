@@ -86,6 +86,17 @@ def main(sr_mode):
     report("app", table)
 
 
+_video_events = video_events
+
+
+def video_events(folder, model, device, sr_mode):
+    """[진단] LIST_VIDEOS=1이면 영상별 판정 결과를 한 줄씩 출력 (판정 자체는 그대로)."""
+    ev = _video_events(folder, model, device, sr_mode)
+    if os.environ.get("LIST_VIDEOS") == "1":
+        print(f"[vid] {folder.parent.name}/{folder.name} → {ev}")
+    return ev
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--sr", default="auto")

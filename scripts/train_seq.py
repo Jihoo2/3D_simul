@@ -13,6 +13,8 @@ from sim3d.kpt_seq import FLIP_IDX, T, features
 IMG_W, IMG_H = 960, 540
 DIST, HEIGHT, HFOV = (2.5, 8.0), (1.0, 4.0), (45.0, 95.0)
 TARGET_Z = (0.5, 1.0)
+STEEP_HEIGHT, STEEP_DIST = (2.4, 3.2), (1.5, 4.0)   # 천장 모서리 CCTV: 좁은 방에서 가까이, 가파르게(약 20~60°) 내려다봄
+STEEP_PROB = 0.0   # --steep: 이 비율만큼 천장 CCTV 카메라로 뽑음 (RESULTS 21)
 JITTER = 0.4
 SPEED = (0.7, 1.4)
 NOISE = (0.005, 0.03)
@@ -86,8 +88,10 @@ def look_at(pos, target):
 
 
 def random_camera(rng, center):
-    az, dist = rng.uniform(0, 2 * math.pi), rng.uniform(*DIST)
-    pos = np.array([center[0] + math.sin(az) * dist, center[1] - math.cos(az) * dist, rng.uniform(*HEIGHT)])
+    steep = rng.random() < STEEP_PROB
+    az, dist = rng.uniform(0, 2 * math.pi), rng.uniform(*(STEEP_DIST if steep else DIST))
+    pos = np.array([center[0] + math.sin(az) * dist, center[1] - math.cos(az) * dist,
+                    rng.uniform(*(STEEP_HEIGHT if steep else HEIGHT))])
     target = np.array([*(center + rng.uniform(-JITTER, JITTER, 2)), rng.uniform(*TARGET_Z)])
     focal = IMG_W / (2 * math.tan(math.radians(rng.uniform(*HFOV)) / 2))
     return pos, look_at(pos, target), focal
@@ -242,6 +246,8 @@ def train_epoch(model, opt, X, y, device, batch=256):
 
 
 def main(args):
+    global STEEP_PROB
+    STEEP_PROB = args.steep
     global BANK, BANK_PROB
     BANK_PROB = args.bank_prob
     BANK = load_bank() if args.bank else None
@@ -286,6 +292,7 @@ if __name__ == "__main__":
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--no-body", action="store_true")
     parser.add_argument("--floor", action="store_true")
+    parser.add_argument("--steep", type=float, default=0.0, help="천장 CCTV 카메라 비율 (0~1)")
     parser.add_argument("--bank", action="store_true", help="실측 저해상도 관절 노이즈 증강 (runs/seq/kpt_noise.npz)")
     parser.add_argument("--bank-prob", type=float, default=BANK_PROB, help="실측 노이즈를 더할 샘플 비율")
     main(parser.parse_args())
