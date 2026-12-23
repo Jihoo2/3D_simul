@@ -57,3 +57,24 @@ judge와 view3d를 나눈 이유: 화면용 3D가 판정 속도를 잡아먹지 
 | safety DOWN, connection refused | uvicorn이 127.0.0.1로 실행됨 | --host 0.0.0.0으로 다시 실행 |
 | p95가 버킷 경계값(예: 99 ms)에 붙음 | 버킷 간격이 넓어 칸 안에서 비율로 추정 | metrics.py BUCKETS를 실제 값 근처로 촘촘히 |
 | 패널이 비어 있음 | 분석 중이 아니거나 1분이 지남 (rate[1m]) | 분석 실행 중에 확인 |
+
+## 운영 알림 (4단계)
+- 규칙과 연락처는 파일로 자동 등록: monitoring/grafana/provisioning/alerting/rules.yml, contact.yml (화면에서는 수정 불가, 파일이 원본)
+- 웹후크 주소는 monitoring/.env의 DISCORD_WEBHOOK_URL에만 둔다. 등록 확인: curl로 응답 코드 200
+
+| 규칙 | 조건 | 지속 | 근거 |
+|---|---|---|---|
+| 앱 서버 다운 | up{job="safety"} < 1 | 30초 | 감지 자체가 멈춤 |
+| 카메라 끊김 | safety_running × (1 − safety_source_up) > 0 | 10초 | 재연결 대기 3초보다 충분히 길게 |
+| 화면 지연 큼 | 1분 평균 화면 지연 > 1.5초 (분석 중일 때만) | 바로 | 정상 0.72~1.1초 (RESULTS 26) |
+| 처리 FPS 저하 | 처리 FPS < 10 (분석 중일 때만) | 30초 | 정상 최저 약 16fps (RESULTS 26) |
+
+- 분석을 멈추면 화면 지연 값이 마지막 값으로 남으므로 "분석 중일 때만" 조건을 붙임
+- 평가 10초, 첫 알림 대기 5초, 같은 알림 반복 4시간, RESOLVED는 Group interval(5분) 주기라 늦게 올 수 있음
+
+## 문제 해결 (알림)
+| 현상 | 원인 | 해결 |
+|---|---|---|
+| Firing인데 Discord 메시지 없음, 로그에 404 | 웹후크 주소가 잘못됨 (붙여넣기 중복으로 175자) | 새 웹후크로 교체, curl 응답 200 확인 |
+| 주소를 고친 뒤에도 안 옴 | 404는 복구 불가 오류로 처리되어 같은 알림을 다시 안 보냄 | 원인을 복구해 Normal로 돌린 뒤 다시 실험 |
+| 메시지 링크가 localhost:3000 | Grafana 기본 주소 | GF_SERVER_ROOT_URL=http://localhost:3100 |
