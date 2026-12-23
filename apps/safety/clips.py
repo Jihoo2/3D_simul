@@ -7,6 +7,7 @@ import threading
 import time
 from collections import deque
 
+from apps.safety import metrics
 from apps.safety.config import CLIP_DIR
 
 PRE_SEC, POST_SEC = 5.0, 5.0
@@ -19,11 +20,15 @@ def write_mp4(frames, path, fps):
     cmd = ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{w}x{h}",
            "-r", f"{fps:.3f}", "-i", "-", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264",
            "-preset", "veryfast", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(path)]
-    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
-    for f in frames:
-        proc.stdin.write(f.tobytes())
-    proc.stdin.close()
-    proc.wait()
+    try:
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+        for f in frames:
+            proc.stdin.write(f.tobytes())
+        proc.stdin.close()
+        ok = proc.wait() == 0
+    except OSError:   # ffmpeg 없음 · 파이프 끊김
+        ok = False
+    metrics.count_clip(ok)
 
 
 def write_pose(poses, path, fps):

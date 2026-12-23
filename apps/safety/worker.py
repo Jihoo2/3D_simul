@@ -10,7 +10,7 @@ import cv2
 import torch
 from ultralytics import YOLO
 
-from apps.safety import db
+from apps.safety import db, metrics
 from apps.safety.clips import ClipRecorder
 from apps.safety.config import SETTINGS
 from apps.safety.sources import source_label, source_path
@@ -132,8 +132,11 @@ class Worker:
             self.run(source)
         except Exception as e:
             self.status["error"] = f"{type(e).__name__}: {e}"
+            metrics.count_error()
         finally:
             self.status["running"] = False
+            metrics.set_running(False)
+            metrics.set_fps(0)
 
     def publish(self, msg):
         self.latest = msg
@@ -146,6 +149,7 @@ class Worker:
         clip = self.clips.start(aid)
         db.update(aid, fall_score=round(fall, 2), floor_score=round(floor, 2), clip=clip)
         self.open_alarms[p["label"]] = aid
+        metrics.count_alarm(level)
         self.alarms.append({"type": "alarm", "id": aid, "level": level, "person": p["label"],
                             "time": now.strftime("%H:%M:%S"), "fall_score": round(fall, 2),
                             "floor_score": round(floor, 2)})
@@ -161,14 +165,18 @@ class Worker:
 
     def reconnect(self, cap, source):
         self.status["error"] = "연결 끊김 — 다시 연결 중"
+        metrics.set_source_up(False)
+        metrics.count_reconnect()
         cap.release()
         time.sleep(RECONNECT_SEC)
         return open_source(source_path(source["kind"], source["value"]))
 
     def process(self, frame, frame_no, fps, pose, model, lifter, device, people, source):
+        t0 = time.perf_counter()
         sr_name = resolve_sr(SETTINGS["sr_mode"], frame.shape[0])
         sr = cached_sr(sr_name, device) if sr_name else None
         big = upscale(sr, frame) if sr else frame
+        t1 = time.perf_counter()
         result = pose.track(big, imgsz=960, conf=0.25, persist=True, tracker=TRACKER, verbose=False)[0]
         k = frame.shape[1] / big.shape[1]
         found = [(pid, box * k, xy * k, conf) for pid, box, xy, conf in tracked_people(result)]
@@ -176,16 +184,19 @@ class Worker:
         if lost is not None and (not ROT_STATE or is_falling(people[lost])):   # [B] 넘어지던 사람만
             found = [(q, b * k, x * k, c) for q, b, x, c in rescue_lost(pose, big, lost, people[lost]["box"] / k)]
         active = {f[0] for f in found}
+        t2, judge = time.perf_counter(), 0.0
         img, s = to_send_size(big)    # 변환이 켜지면 고해상도 영상을 화면에 (박스·뼈대도 그 위에)
         s = s / k                      # 원본 좌표 → 화면 좌표 (k = 원본 폭 ÷ 변환 폭)
         infos = []
         for pid, box, xy, conf in found:
             p = get_person(people, pid, box, frame_no, fps, active, lambda: new_person(fps))
             p["box"] = box
+            tj = time.perf_counter()
             started = update_person(p, xy, conf, model, fps, device, None, frame_no)
             if started:
                 self.emit_alarm(started, p, source)
             self.track_floor(p, fps)
+            judge += time.perf_counter() - tj
             mask = conf >= KPT_CONF
             if view_p(p, mask)["shown"][-1] is not None:
                 draw_person(img, box * s, xy * s, mask, view_p(p, mask)["shown"][-1])
@@ -202,7 +213,17 @@ class Worker:
         event = worst_event(people)
         if event:
             draw_banner(img, event)
+        self.record_stages(t0, t1, t2, judge, len(found), sr_name)
         return img, infos, sr_name
+
+    def record_stages(self, t0, t1, t2, judge, people, sr_name):
+        """M03·M05: 구간별 처리시간 (화면 = 검출 이후 전체 − 판정), 추적 인원, 변환 여부."""
+        metrics.observe_stage("sr", t1 - t0)
+        metrics.observe_stage("pose", t2 - t1)
+        metrics.observe_stage("judge", judge)
+        metrics.observe_stage("view3d", time.perf_counter() - t2 - judge)
+        metrics.set_people(people)
+        metrics.set_sr(sr_name is not None)
 
     def stable_3d(self, p, lifted, mask, frame_no, fps):
         """[화면 전용] 3D 자세: 잘 잡히면 변환기 결과(필터), 아니면 낙상 모션 매칭 예측이나 마지막 자세.
@@ -434,6 +455,7 @@ class Worker:
         self.clips, self.open_alarms = ClipRecorder(fps), {}
         self.delayed, self.delay_n, self.last_live, self.sent = deque(), round(DELAY_SEC * fps), {}, 0
         self.sent_3d = {}
+        metrics.set_running(True)
         while not self.stop_flag.is_set():
             ok, frame = cap.read()
             if not ok:
@@ -442,6 +464,7 @@ class Worker:
                 cap = self.reconnect(cap, source)
                 continue
             self.status["error"] = None
+            metrics.set_source_up(True)
             t0 = time.time()
             img, infos, sr_name = self.process(frame, frame_no, fps, pose, model, lifter, device, people, source)
             elapsed = time.time() - t0
@@ -449,6 +472,7 @@ class Worker:
             self.delayed.append((img, infos, rate, elapsed * 1000, sr_name))   # 판단·경보는 이미 끝남, 화면만 늦게
             if len(self.delayed) > self.delay_n:
                 self.send_delayed()
+            self.record_frame(elapsed, rate)
             frame_no += 1
             self.status["frames"] = frame_no
             if source["kind"] == "file":
@@ -458,3 +482,11 @@ class Worker:
         self.flush(people, fps, source)
         self.clips.finish()
         cap.release()
+        metrics.set_source_up(False)
+
+    def record_frame(self, elapsed, rate):
+        """M02·M03·M04: 프레임 수, 처리 FPS, 프레임 전체 시간, 화면 지연."""
+        metrics.count_frame()
+        metrics.set_fps(rate)
+        metrics.observe_stage("total", elapsed)
+        metrics.set_delay(len(self.delayed) / max(rate, 1e-3))

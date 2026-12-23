@@ -1,0 +1,41 @@
+# 모니터링 (산업안전 앱)
+
+쓰러짐 경보는 앱 기능이다. 이 문서의 지표는 **감지 시스템이 살아 있고 실시간을 따라가는지**를 보는 운영 지표다.
+서버가 멈추거나 처리가 밀리면 쓰러짐을 놓치므로, 산업안전 서비스에서는 운영 알림이 필수다.
+
+## 구조
+카메라 → 산업안전 앱(:8100, /metrics) ← Prometheus(:9190, 5초마다 수집) → Grafana(:3100) → Discord 운영 알림
+- 서버와 분석 worker가 한 프로세스 → 지표 파일 하나(`apps/safety/metrics.py`), 다중 프로세스 설정 불필요
+- 포트 9190·3100: 같은 PC의 다른 실습(9090·3000)과 충돌하지 않게
+
+## 지표
+| ID | 지표 이름 | 뜻 | 측정 위치 |
+|---|---|---|---|
+| M01 | safety_running, safety_source_up, safety_reconnects_total, safety_worker_errors_total | 분석 중, 입력 연결, 재연결 횟수, 오류 중단 횟수 | worker `run_safe()` `run()` `reconnect()` |
+| M02 | safety_frames_total, safety_fps | 처리 프레임 수, 처리 FPS | worker `record_frame()` |
+| M03 | safety_stage_seconds{stage} | 구간 시간: sr(고해상도 변환) · pose(검출·추적) · judge(판정·경보) · view3d(화면 3D·그리기) · total | worker `record_stages()` `record_frame()` |
+| M04 | safety_display_delay_seconds | 화면 지연 = 지연 버퍼 길이 ÷ 처리 FPS (설계값 0.7초) | worker `record_frame()` |
+| M05 | safety_people, safety_sr_on | 추적 인원, 고해상도 변환 켜짐 | worker `record_stages()` |
+| M06 | safety_alarms_total{level}, safety_clips_total{outcome} | 경보 건수(fall·floor), 클립 저장 성공·실패 | worker `emit_alarm()`, clips `write_mp4()` |
+
+judge와 view3d를 나눈 이유: 화면용 3D가 판정 속도를 잡아먹지 않는지 숫자로 확인하려고.
+
+## 의사코드
+    run()
+        시작 → running = 1
+        프레임 읽기 실패(카메라) → source_up = 0, 재연결 +1
+        프레임 읽기 성공 → source_up = 1
+        process() 끝 → 프레임 +1, fps, total 시간, 화면 지연 기록
+        오류로 멈춤 → 오류 +1 / 종료 → running = 0, fps = 0
+    process()
+        고해상도 변환 시간 → sr
+        검출·추적 시간 → pose
+        사람마다 판정·경보 시간 누적 → judge
+        검출 이후 전체 − judge → view3d
+    emit_alarm() → 경보 level +1
+    write_mp4() → 저장 성공/실패 +1
+
+## 규칙
+- label에 사람 ID·시간처럼 계속 늘어나는 값을 넣지 않는다
+- 실험은 데모 영상과 IP 카메라로만 한다. 최종 시험 데이터(final_test)는 쓰지 않는다
+- Discord Webhook URL은 Grafana에만 넣는다 (저장소·문서·캡처 금지)
