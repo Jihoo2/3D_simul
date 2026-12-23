@@ -472,7 +472,7 @@ class Worker:
             self.delayed.append((img, infos, rate, elapsed * 1000, sr_name))   # 판단·경보는 이미 끝남, 화면만 늦게
             if len(self.delayed) > self.delay_n:
                 self.send_delayed()
-            self.record_frame(elapsed, rate)
+            self.record_frame(elapsed, rate, fps)
             frame_no += 1
             self.status["frames"] = frame_no
             if source["kind"] == "file":
@@ -484,9 +484,10 @@ class Worker:
         cap.release()
         metrics.set_source_up(False)
 
-    def record_frame(self, elapsed, rate):
-        """M02·M03·M04: 프레임 수, 처리 FPS, 프레임 전체 시간, 화면 지연."""
+    def record_frame(self, elapsed, rate, fps):
+        """M02·M03·M04: 프레임 수, 처리 FPS, 프레임 전체 시간, 화면 지연.
+        지연 = 버퍼 프레임 수 ÷ 실제 프레임이 들어오는 속도(처리가 빨라도 원본 fps보다 빨리 들어오지 않음)."""
         metrics.count_frame()
         metrics.set_fps(rate)
         metrics.observe_stage("total", elapsed)
-        metrics.set_delay(len(self.delayed) / max(rate, 1e-3))
+        metrics.set_delay(len(self.delayed) / max(min(rate, fps), 1e-3))

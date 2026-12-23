@@ -14,7 +14,7 @@
 | M01 | safety_running, safety_source_up, safety_reconnects_total, safety_worker_errors_total | 분석 중, 입력 연결, 재연결 횟수, 오류 중단 횟수 | worker `run_safe()` `run()` `reconnect()` |
 | M02 | safety_frames_total, safety_fps | 처리 프레임 수, 처리 FPS | worker `record_frame()` |
 | M03 | safety_stage_seconds{stage} | 구간 시간: sr(고해상도 변환) · pose(검출·추적) · judge(판정·경보) · view3d(화면 3D·그리기) · total | worker `record_stages()` `record_frame()` |
-| M04 | safety_display_delay_seconds | 화면 지연 = 지연 버퍼 길이 ÷ 처리 FPS (설계값 0.7초) | worker `record_frame()` |
+| M04 | safety_display_delay_seconds | 화면 지연 = 지연 버퍼 길이 ÷ min(처리 FPS, 원본 FPS) (설계값 0.7초) | worker `record_frame()` |
 | M05 | safety_people, safety_sr_on | 추적 인원, 고해상도 변환 켜짐 | worker `record_stages()` |
 | M06 | safety_alarms_total{level}, safety_clips_total{outcome} | 경보 건수(fall·floor), 클립 저장 성공·실패 | worker `emit_alarm()`, clips `write_mp4()` |
 
