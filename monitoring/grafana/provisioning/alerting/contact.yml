@@ -1,0 +1,11 @@
+# Discord 운영 알림 연락처. 주소는 monitoring/.env의 DISCORD_WEBHOOK_URL에서 읽는다 (저장소에 주소를 남기지 않음)
+apiVersion: 1
+contactPoints:
+  - orgId: 1
+    name: discord-3d-simul
+    receivers:
+      - uid: discord-3d-simul
+        type: discord
+        settings:
+          url: ${DISCORD_WEBHOOK_URL}
+        disableResolveMessage: false

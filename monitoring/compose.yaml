@@ -21,6 +21,8 @@ services:
       GF_SECURITY_ADMIN_USER: admin
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-change-me}
       GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_SERVER_ROOT_URL: http://localhost:3100   # Discord 메시지 속 링크가 3100으로 열리게
+      DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}   # 알림 연락처가 읽음 (값은 monitoring/.env)
     ports:
       - "127.0.0.1:3100:3000"
     volumes:

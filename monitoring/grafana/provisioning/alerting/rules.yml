@@ -1,0 +1,117 @@
+# 산업안전 앱 운영 알림 규칙 (docs/MONITORING.md 4단계). 10초마다 평가, Discord로 FIRING·RESOLVED 전송
+# 기준값 근거: RESULTS 26 기준 측정. 분석을 안 할 때는 지연·FPS 규칙이 '데이터 없음 = 정상'
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: safety-10s
+    folder: 3D_simul
+    interval: 10s
+    rules:
+      - uid: safety-server-down
+        title: 앱 서버 다운
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 600, to: 0}
+            datasourceUid: prom-safety
+            model:
+              refId: A
+              instant: true
+              expr: 'up{job="safety"}'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions: [{evaluator: {type: lt, params: [1]}}]
+        for: 30s
+        noDataState: Alerting
+        execErrState: Error
+        annotations:
+          summary: 산업안전 앱 서버 응답 없음
+          description: Prometheus가 30초 동안 /metrics를 못 가져옴. 쓰러짐 감지가 멈춘 상태. 서버 전용 터미널 확인
+        notification_settings:
+          receiver: discord-3d-simul
+          group_wait: 5s
+      - uid: safety-source-lost
+        title: 카메라 끊김
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 600, to: 0}
+            datasourceUid: prom-safety
+            model:
+              refId: A
+              instant: true
+              expr: 'safety_running * (1 - safety_source_up)'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions: [{evaluator: {type: gt, params: [0]}}]
+        for: 10s
+        noDataState: OK
+        execErrState: Error
+        annotations:
+          summary: 분석 중 입력(카메라) 끊김
+          description: 분석은 켜져 있는데 10초 동안 영상을 못 읽음 (재연결 시도 중). 카메라 전원·네트워크 확인
+        notification_settings:
+          receiver: discord-3d-simul
+          group_wait: 5s
+      - uid: safety-delay-high
+        title: 화면 지연 큼
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 600, to: 0}
+            datasourceUid: prom-safety
+            model:
+              refId: A
+              instant: true
+              expr: 'avg_over_time(safety_display_delay_seconds[1m]) and on() safety_running == 1'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions: [{evaluator: {type: gt, params: [1.5]}}]
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        annotations:
+          summary: 화면 지연 1분 평균 1.5초 초과
+          description: 정상 범위 0.72~1.1초 (RESULTS 26). 처리가 원본 속도를 못 따라감. Grafana 구간별 처리시간 확인
+        notification_settings:
+          receiver: discord-3d-simul
+          group_wait: 5s
+      - uid: safety-fps-low
+        title: 처리 FPS 저하
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 600, to: 0}
+            datasourceUid: prom-safety
+            model:
+              refId: A
+              instant: true
+              expr: 'safety_fps and on() safety_running == 1'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions: [{evaluator: {type: lt, params: [10]}}]
+        for: 30s
+        noDataState: OK
+        execErrState: Error
+        annotations:
+          summary: 처리 FPS 10 미만 30초 지속
+          description: 정상 최저 약 16fps (변환 켬, RESULTS 26). GPU 사용·추적 인원 확인
+        notification_settings:
+          receiver: discord-3d-simul
+          group_wait: 5s

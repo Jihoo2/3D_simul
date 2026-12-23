@@ -139,6 +139,8 @@ async def ws(websocket: WebSocket):
             await asyncio.sleep(SEND_INTERVAL)
     except WebSocketDisconnect:
         pass
+    except asyncio.CancelledError:   # 서버 종료(Ctrl+C) 때 열린 화면 연결: 정상 종료로 처리 (긴 오류 출력 방지)
+        return
 
 
 @app.get("/live")
