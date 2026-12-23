@@ -82,3 +82,14 @@ input[type=file]{padding:8px}
 
 /* 경보 다시 보기: 상세 칸 안의 3D 카드 */
 #replay3d .card{margin:12px 14px 0}
+
+/* 경보 다시 보기: 상세 칸 3D는 4:3, 크게 보기 창은 클립과 3D를 나란히 */
+#replay3d{padding:0 14px}
+#replay3d #replay-big{margin-top:12px;width:100%}
+#replay3d .card{margin:12px 0 0}
+#replay3d .char,.modal-body .char{height:auto!important;aspect-ratio:4/3;max-height:none}
+.modal{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.7);display:grid;place-items:center;padding:24px}
+.modal-box{background:var(--panel);border:1px solid var(--line);border-radius:12px;width:min(1600px,96vw);max-height:94vh;overflow:auto}
+.modal-body{display:grid;grid-template-columns:1fr 1fr;gap:16px;padding:16px;align-items:start}
+.modal-body video{width:100%;display:block;background:#000;aspect-ratio:4/3}
+.modal-body .card{margin:0}

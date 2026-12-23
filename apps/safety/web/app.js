@@ -217,6 +217,7 @@ let replay = null;   // { frames, fps, video, home: [원래 부모, 다음 형�
 function charCard() { return document.getElementById("char").closest(".card"); }
 function restoreChar() {
   if (!replay) return;
+  closeBig();
   cancelAnimationFrame(replay.raf);
   const [parent, next] = replay.home;
   parent.insertBefore(charCard(), next);
@@ -232,6 +233,8 @@ async function setupReplay(id) {
     slot.innerHTML = '<p class="muted small pad">3D 기록 없음 (다시 보기 기능 이전의 경보)</p>';
     return;
   }
+  slot.innerHTML = '<button id="replay-big" class="ghost">크게 보기</button>';
+  $("replay-big").onclick = openBig;
   const card = charCard();
   replay = { frames: rec.frames, fps: rec.fps, video: $("detail").querySelector("video"), home: [card.parentElement, card.nextSibling] };
   slot.appendChild(card);
@@ -245,6 +248,35 @@ async function setupReplay(id) {
   };
   tick();
 }
+
+// 크게 보기: 클립 영상과 3D 카드를 가운데 큰 창으로 옮겨 나란히 (닫으면 원래 자리로)
+function openBig() {
+  if (!replay || $("replay-modal")) return;
+  const m = document.createElement("div");
+  m.id = "replay-modal";
+  m.className = "modal";
+  m.setAttribute("role", "dialog");
+  m.setAttribute("aria-label", "경보 다시 보기");
+  m.innerHTML = '<div class="modal-box"><div class="card-head"><b>경보 다시 보기</b><span class="grow"></span>' +
+    '<button id="replay-close" class="ghost">닫기</button></div>' +
+    '<div class="modal-body"><div id="m-video"></div><div id="m-3d"></div></div></div>';
+  document.body.appendChild(m);
+  $("m-video").appendChild(replay.video);
+  $("m-3d").appendChild(charCard());
+  $("replay-close").onclick = closeBig;
+  m.onclick = (e) => { if (e.target === m) closeBig(); };   // 바깥을 누르면 닫기
+}
+function closeBig() {
+  const m = $("replay-modal");
+  if (!m) return;
+  const slot = $("replay3d");
+  if (replay && slot) {
+    slot.parentElement.insertBefore(replay.video, slot);   // 영상은 3D 칸 바로 위로
+    slot.appendChild(charCard());
+  }
+  m.remove();
+}
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeBig(); });
 
 // ---------- 시작 ----------
 function bind() {
