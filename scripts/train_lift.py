@@ -122,7 +122,9 @@ def main(a):
     val = ts.split_clips(names)
     train_names, val_names = [n for n in names if n not in val], sorted(val)
     print(f"[lift] 학습 클립 {len(train_names)}개, 검증 클립 {len(val_names)}개 — 데이터 생성 중…", flush=True)
+    ts.STEEP_PROB = a.steep
     Xtr, Ytr, _ = make_set(clips, train_names, a.n, a.seed, True)
+    ts.STEEP_PROB = 0.0                # 기본 검증셋은 예전과 같은 카메라 (비교용)
     Xva, Yva, Sva = make_set(clips, val_names, a.n_val, a.seed + 1, False)
     model = Lifter().to(device)
     train(model, Xtr, Ytr, a.epochs, device)
@@ -131,6 +133,10 @@ def main(a):
     Xvo, Yvo, Svo = make_set(clips, val_names, a.n_val, a.seed + 1, False)
     print("[lift] --- 가려짐 시험셋 ---")
     report(model, Xvo, Yvo, Svo, Ytr, device)
+    EVAL_OCC, ts.STEEP_PROB = False, 1.0
+    Xvs, Yvs, Svs = make_set(clips, val_names, a.n_val, a.seed + 1, False)
+    print("[lift] --- 높은 카메라 시험셋 ---")
+    report(model, Xvs, Yvs, Svs, Ytr, device)
     (OUT / a.name).mkdir(parents=True, exist_ok=True)
     torch.save({"model": model.state_dict(), "t": T_LIFT}, OUT / a.name / "best.pt")
     print(f"[lift] → {OUT / a.name / 'best.pt'}")
@@ -144,4 +150,5 @@ if __name__ == "__main__":
     p.add_argument("--epochs", type=int, default=30)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--occ", type=float, default=0.0, help="몸 가려짐을 넣을 학습 샘플 비율 (0~1)")
+    p.add_argument("--steep", type=float, default=0.0, help="높은 카메라(천장 모서리)로 만들 학습 샘플 비율 (0~1)")
     main(p.parse_args())

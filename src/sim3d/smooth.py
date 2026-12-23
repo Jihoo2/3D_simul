@@ -19,13 +19,13 @@ def smoothing(cutoff, dt):
     return 1.0 / (1.0 + 1.0 / (2 * math.pi * cutoff * dt))
 
 
-def one_euro(f, x, dt):
+def one_euro(f, x, dt, min_cutoff=MIN_CUTOFF, beta=BETA):
     """값 배열 x를 걸러서 돌려준다. f는 new_filter()로 만든 상태."""
     if f["x"] is None:
         f["x"], f["dx"] = x.copy(), np.zeros_like(x)
         return f["x"]
     dx = (x - f["x"]) / dt
     f["dx"] += smoothing(D_CUTOFF, dt) * (dx - f["dx"])
-    cutoff = MIN_CUTOFF + BETA * np.abs(f["dx"])
+    cutoff = min_cutoff + beta * np.abs(f["dx"])
     f["x"] += smoothing(cutoff, dt) * (x - f["x"])
     return f["x"]

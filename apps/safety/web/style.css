@@ -66,3 +66,16 @@ input[type=file]{padding:8px}
 .views{display:flex;gap:8px;padding:10px 14px}
 .views button{flex:1;min-height:40px;border-radius:8px;border:1px solid var(--line);background:transparent;color:#C9CED8;cursor:pointer}
 .views button.on{border-color:var(--accent);background:#12303B;color:var(--text)}
+
+/* [크게] 3D 보기: 영상과 3D를 같은 크기로 나란히 (사람별 상태·최근 경보는 3D 아래로) */
+#tab-monitor.big3d .main-col{flex:1 1 0}
+#tab-monitor.big3d .side-col{flex:1 1 0}
+#tab-monitor.big3d .char{aspect-ratio:auto;max-height:none}
+.char{position:relative}
+.zoom-btn{position:absolute;top:10px;left:10px;z-index:2;width:40px;height:40px;display:grid;place-items:center;padding:0;
+  border:1px solid var(--line);border-radius:8px;background:rgba(15,17,21,.75);color:#C9CED8;cursor:pointer}
+.zoom-btn:hover{color:#fff;border-color:var(--accent)}
+
+/* 크게 보기: 3D 카드는 위 전체, 사람별 상태·최근 경보는 아래에 두 칸으로 (왼쪽 타일 줄과 같은 높이에서 시작) */
+#tab-monitor.big3d .side-col{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-content:start}
+#tab-monitor.big3d .side-col > .card:first-child{grid-column:1 / -1}

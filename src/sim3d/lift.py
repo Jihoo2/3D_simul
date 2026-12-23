@@ -57,7 +57,7 @@ def lift(model, xy, mask, device):
 from sim3d import paths  # noqa: E402
 
 import os  # noqa: E402
-LIFT_NAME = os.environ.get("LIFT", "lift_occ")   # lift_v1(기존) / lift_occ(몸 가려짐 학습, RESULTS 22)
+LIFT_NAME = os.environ.get("LIFT", "lift_walk")   # lift_v1 / lift_occ(가려짐, RESULTS 22) / lift_walk(가려짐 + CMU 걷기 120, RESULTS 23)
 LIFT_WEIGHTS = paths.ROOT / "runs" / "lift" / LIFT_NAME / "best.pt"
 
 
