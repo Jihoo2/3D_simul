@@ -79,3 +79,6 @@ input[type=file]{padding:8px}
 /* 크게 보기: 3D 카드는 위 전체, 사람별 상태·최근 경보는 아래에 두 칸으로 (왼쪽 타일 줄과 같은 높이에서 시작) */
 #tab-monitor.big3d .side-col{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-content:start}
 #tab-monitor.big3d .side-col > .card:first-child{grid-column:1 / -1}
+
+/* 경보 다시 보기: 상세 칸 안의 3D 카드 */
+#replay3d .card{margin:12px 14px 0}

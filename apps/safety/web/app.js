@@ -95,7 +95,7 @@ function onFrame(m) {
   $("t-sr").textContent = m.sr === "off" ? "끔" : m.sr;
   $("fps-warn").hidden = !(m.sr !== "off" && m.fps < LOW_FPS);
   renderPeople(m.people);
-  if (window.viewer) window.viewer.update(m.people);
+  if (window.viewer && !window.viewerReplay) window.viewer.update(m.people);   // 다시 보기 중에는 실시간 3D 멈춤
 }
 function connectWs() {
   const ws = new WebSocket(`ws://${location.host}/ws`);
@@ -185,6 +185,7 @@ async function renderDetail(a) {
     `<div class="card-head"><span class="badge ${a.level === "fall" ? "red" : "amber"}">${LABEL[a.level]}</span>` +
     `<b>#${a.id} · ${a.time.replace("T", " ")} · ID ${a.person}</b></div>` +
     `<video src="/api/alarms/${a.id}/clip" controls playsinline></video>` +
+    '<div id="replay3d"></div>' +
     `<div class="bars">${scoreBar("넘어짐 근거", a.fall_score, total, "red-bg")}${scoreBar("바닥(자발) 근거", a.floor_score, total, "amber-bg")}` +
     '<p class="muted small">넘어짐 근거가 바닥 근거의 0.5배 이상이면 낙상으로 판정해요.</p></div>' +
     '<div class="verdict"><button id="v-tp" class="primary">정탐</button>' +
@@ -193,9 +194,11 @@ async function renderDetail(a) {
     `<p id="v-msg" class="muted">${verdictText(a)}</p>`;
   $("v-tp").onclick = () => sendVerdict(a.id, { verdict: "tp" });
   $("v-fp").onclick = () => sendVerdict(a.id, { verdict: "fp", reason: $("v-reason").value, note: $("v-note").value || null });
+  setupReplay(a.id);
 }
 async function selectAlarm(id) {
   selectedId = id;
+  restoreChar();
   renderDetail(await api(`/api/alarms/${id}`));
   loadAlarms();
 }
@@ -206,6 +209,41 @@ async function sendVerdict(id, body) {
   } catch (e) {
     $("v-msg").textContent = e.message;
   }
+}
+
+// ---------- 경보 다시 보기: 클립과 3D를 같은 순간으로 맞춰 재생 ----------
+// 3D 캐릭터는 하나뿐이라, 모니터링의 3D 카드를 상세 칸으로 잠깐 옮겨 쓰고 끝나면 되돌린다.
+let replay = null;   // { frames, fps, video, home: [원래 부모, 다음 형제], raf }
+function charCard() { return document.getElementById("char").closest(".card"); }
+function restoreChar() {
+  if (!replay) return;
+  cancelAnimationFrame(replay.raf);
+  const [parent, next] = replay.home;
+  parent.insertBefore(charCard(), next);
+  window.viewerReplay = false;
+  replay = null;
+}
+async function setupReplay(id) {
+  const slot = $("replay3d");
+  let rec = null;
+  try { rec = await api(`/api/alarms/${id}/pose`); } catch (e) { rec = null; }
+  if (selectedId !== id || !slot) return;
+  if (!rec || !rec.frames) {
+    slot.innerHTML = '<p class="muted small pad">3D 기록 없음 (다시 보기 기능 이전의 경보)</p>';
+    return;
+  }
+  const card = charCard();
+  replay = { frames: rec.frames, fps: rec.fps, video: $("detail").querySelector("video"), home: [card.parentElement, card.nextSibling] };
+  slot.appendChild(card);
+  window.viewerReplay = true;
+  const tick = () => {
+    if (!replay) return;
+    if ($("tab-alarms").hidden) { restoreChar(); return; }   // 다른 탭으로 가면 되돌림
+    const i = Math.min(replay.frames.length - 1, Math.floor(replay.video.currentTime * replay.fps));
+    if (window.viewer) window.viewer.update(replay.frames[i] || []);
+    replay.raf = requestAnimationFrame(tick);
+  };
+  tick();
 }
 
 // ---------- 시작 ----------
