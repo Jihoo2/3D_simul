@@ -78,3 +78,11 @@ judge와 view3d를 나눈 이유: 화면용 3D가 판정 속도를 잡아먹지 
 | Firing인데 Discord 메시지 없음, 로그에 404 | 웹후크 주소가 잘못됨 (붙여넣기 중복으로 175자) | 새 웹후크로 교체, curl 응답 200 확인 |
 | 주소를 고친 뒤에도 안 옴 | 404는 복구 불가 오류로 처리되어 같은 알림을 다시 안 보냄 | 원인을 복구해 Normal로 돌린 뒤 다시 실험 |
 | 메시지 링크가 localhost:3000 | Grafana 기본 주소 | GF_SERVER_ROOT_URL=http://localhost:3100 |
+| RESOLVED에 A=-1, NoData로 표시 | 메시지가 나갈 때 분석이 이미 끝나 데이터가 없음 | 규칙의 History 탭에서 실제 해제 시각과 값을 확인 |
+
+## 알림 검증 방법
+| 규칙 | 장애 만들기 | 결과 |
+|---|---|---|
+| 앱 서버 다운 | 서버 터미널에서 Ctrl+C | RESULTS 27 |
+| 카메라 끊김 | 휴대폰 IP Webcam 서버 중지 | RESULTS 27 |
+| 화면 지연 큼, 처리 FPS 저하 | PYTHONPATH=src:. python scripts/test_alert_slow.py (약 5분) | RESULTS 31 |
