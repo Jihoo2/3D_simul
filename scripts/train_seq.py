@@ -35,6 +35,13 @@ USE_FLOOR = False   # --floor: 일상 동작의 바닥 프레임을 floor 클래
 BED_CLIPS = {"gmd_s2_adl_16", "gmd_s4_adl_08"}   # 원본 영상 확인 결과 침대 위 동작 → 계속 제외
 
 
+LOW_PROB = 0.0   # --low: 정상 표본 중 이 비율만큼 일상 동작의 낮추는 중·낮은 자세에서 뽑음 (RESULTS 32)
+LOW_HIP, DOWN_SPEED = 0.70, 0.25   # 골반이 이보다 낮으면 낮은 자세(m) / 이보다 빨리 내려가면 낮추는 중(m/s)
+CMU_USED = set("""02_06 26_09 26_10 26_11 64_26 64_27 64_28 64_29 64_30 69_68 69_69 69_70 69_71 69_72 69_73 69_74 69_75
+115_06 115_07 115_08 115_09 13_29 13_30 14_06 14_14 22_14 23_14 23_03 86_02 86_08 136_09 136_10 49_02 49_03 75_13 75_14
+13_39 13_40 13_41 13_42 16_01 16_02 111_06 111_07 111_08 139_16 139_17 139_18""".split())   # 분류기용 48개 (DATA_SOURCES)
+
+
 # ---------- 데이터 읽기·나누기 ----------
 def furniture_adl(name, kpts):
     return "adl" in name and kpts[:, 11:13, 2].mean(1).min() < FURNITURE_HIP
@@ -59,6 +66,30 @@ def load_clips():
         clips[path.parent.name] = (kpts, clip_states(path.parent.name, d["states"].astype(int)))
     print(f"[seq] 제외 {len(skipped)}개: {skipped}")
     return clips
+
+
+def drop_extra_cmu(clips):
+    """3D 화면용으로 나중에 추가한 CMU 걷기 클립은 분류기 학습에서 뺀다."""
+    return {k: v for k, v in clips.items() if not k.startswith("cmu_adl_") or k[8:] in CMU_USED}
+
+
+def frame_groups(kpts):
+    """프레임마다 0 서 있음 / 1 낮추는 중 / 2 낮은 자세 (골반 높이와 0.33초 동안의 하강 속도)."""
+    hip = kpts[:, 11:13, 2].mean(1)
+    before = hip[np.maximum(np.arange(len(hip)) - 10, 0)]
+    down = (before - hip) * 3 > DOWN_SPEED
+    return np.where(hip >= LOW_HIP, 0, np.where(down, 1, 2))
+
+
+def low_index(clips):
+    """일상 동작의 정상 프레임만 [낮추는 중, 낮은 자세]로 모은다. 낙상 클립은 넘어지기 직전이라 넣지 않는다."""
+    low = {1: [], 2: []}
+    for name, (kpts, states) in clips.items():
+        if "adl" in name:
+            for f, g in enumerate(frame_groups(kpts)):
+                if g and states[f] == 0:
+                    low[g].append((name, f))
+    return [v for v in low.values() if v]
 
 
 def split_clips(names):
@@ -194,9 +225,17 @@ def flip(rng, xy, mask):
     return xy, mask
 
 
-def make_sample(rng, clips, index, augment):
+def pick_frame(rng, index, k, low):
+    """클래스 k의 프레임 하나. 정상이면 LOW_PROB 확률로 낮추는 중·낮은 자세에서 뽑는다."""
+    items = index[k]
+    if k == 0 and low and rng.random() < LOW_PROB:
+        items = low[rng.integers(len(low))]
+    return items[rng.integers(len(items))]
+
+
+def make_sample(rng, clips, index, augment, low=()):
     k = list(index)[rng.integers(len(index))]
-    name, end = index[k][rng.integers(len(index[k]))]
+    name, end = pick_frame(rng, index, k, low)
     kpts, _ = clips[name]
     center = kpts[:, 11:13, :2].mean((0, 1))
     window = window_kpts(kpts, end, rng.uniform(*SPEED) if augment else 1.0)
@@ -213,7 +252,8 @@ def make_sample(rng, clips, index, augment):
 
 def make_set(clips, n, seed, augment):
     rng, index = np.random.default_rng(seed), class_index(clips)
-    pairs = [make_sample(rng, clips, index, augment) for _ in range(n)]
+    low = low_index(clips) if augment and LOW_PROB > 0 else ()
+    pairs = [make_sample(rng, clips, index, augment, low) for _ in range(n)]
     return torch.from_numpy(np.stack([p[0] for p in pairs])), torch.tensor([p[1] for p in pairs])
 
 
@@ -248,6 +288,8 @@ def train_epoch(model, opt, X, y, device, batch=256):
 def main(args):
     global STEEP_PROB
     STEEP_PROB = args.steep
+    global LOW_PROB
+    LOW_PROB = args.low
     global BANK, BANK_PROB
     BANK_PROB = args.bank_prob
     BANK = load_bank() if args.bank else None
@@ -258,7 +300,7 @@ def main(args):
     global USE_FLOOR
     USE_FLOOR = args.floor
     torch.manual_seed(args.seed)
-    clips = load_clips()
+    clips = drop_extra_cmu(load_clips())
     val_names = split_clips(clips)
     train = {k: v for k, v in clips.items() if k not in val_names}
     val = {k: v for k, v in clips.items() if k in val_names}
@@ -293,6 +335,7 @@ if __name__ == "__main__":
     parser.add_argument("--no-body", action="store_true")
     parser.add_argument("--floor", action="store_true")
     parser.add_argument("--steep", type=float, default=0.0, help="천장 CCTV 카메라 비율 (0~1)")
+    parser.add_argument("--low", type=float, default=0.0, help="정상 표본 중 낮은 자세 비율 (0~1)")
     parser.add_argument("--bank", action="store_true", help="실측 저해상도 관절 노이즈 증강 (runs/seq/kpt_noise.npz)")
     parser.add_argument("--bank-prob", type=float, default=BANK_PROB, help="실측 노이즈를 더할 샘플 비율")
     main(parser.parse_args())

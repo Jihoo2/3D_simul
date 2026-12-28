@@ -15,6 +15,24 @@ NORMAL = np.eye(4)[0]
 FILL_GAPS = os.environ.get("FILL_GAPS", "0") == "1"   # 기본 끔 (RESULTS 15: 켜면 악화)
 
 
+KEEP_TIME = os.environ.get("KEEP_TIME", "0")   # 실험(RESULTS 33): 놓친 프레임의 시간 유지. 0 끔 / mask 빈 프레임 / interp 앞뒤 보간
+
+
+def gap_frames(p, xy, mask, gap):
+    """놓친 gap개 프레임을 채울 (관절, 보임) 목록."""
+    if KEEP_TIME == "mask":
+        return [(np.zeros((17, 2)), np.zeros(17, bool))] * gap
+    xy0, mask0 = p["buffer"][-1]
+    return [(xy0 + (xy - xy0) * k / (gap + 1), mask0 & mask) for k in range(1, gap + 1)]
+
+
+def keep_time(p, xy, mask, frame_no):
+    """놓친 프레임만큼 1초 버퍼를 채워 동작이 실제보다 빨라 보이지 않게 한다."""
+    gap = frame_no - p["last"] - 1
+    if KEEP_TIME != "0" and p["buffer"] and gap > 0:
+        p["buffer"].extend(gap_frames(p, xy, mask, min(gap, p["buffer"].maxlen)))
+
+
 def new_person(fps):
     return {**base_person(), "buffer": deque(maxlen=frames_needed(fps)), "probs": [], "raw": [],
             "shown": [], "run": 0, "fall_run": 0, "event": None, "alarm": new_alarm()}
@@ -30,6 +48,7 @@ def step_time(p, probs, fps):
 
 
 def update_person(p, xy, conf, model, fps, device, decide_at=None, frame_no=0):
+    keep_time(p, xy, conf >= KPT_CONF, frame_no)
     p["buffer"].append((xy, conf >= KPT_CONF))
     p["last"] = frame_no
     probs = class_probs(model, p["buffer"], fps, device)
