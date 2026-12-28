@@ -1,132 +1,121 @@
-# 3D_simul
+# 3D_simul — 3D 합성데이터로 학습한 산업안전 쓰러짐 감지
 
-**영상 한 편으로 사람 동작을 3D 캐릭터에 옮기고, 산업안전(쓰러짐 탐지)용 합성데이터를 만드는 파이프라인**
+CCTV·카메라 영상에서 **넘어진 사람을 찾아 경보를 울리는 웹 앱**입니다.
+실제로 넘어지는 영상은 구하기 어려워서, 영상 속 동작을 3D로 옮기고 가상 카메라로 다시 찍어 **학습 데이터를 직접 만들었습니다.**
 
-- 1단계: 촬영 영상 → 3D 자세추정(GVHMR) → MPFB 캐릭터 리타게팅 → 비교 영상 ✅
-- 2단계: 동작 × 캐릭터 × CCTV 카메라 × 환경 무작위 조합 렌더 → 자동 라벨(박스·17점·상태) 🔜
-- 3단계: 실데이터 / 합성 / 혼합 학습 후 같은 실데이터 테스트셋으로 비교 🔜
+<!-- 앱 화면: docs/media/app_monitoring.png -->
 
-결과 영상: [docs/media/stage1_test_01_compare.mp4](docs/media/stage1_test_01_compare.mp4) (원본 · 2D 스켈레톤 · 캐릭터)
+## 핵심 결과
 
----
+| 입력 | 낙상 감지 🔴 | 일상 동작 오경보 🔴 |
+|---|---|---|
+| 원본 720×480 | **49 / 50** | 2 / 50 |
+| 저해상도(세로 240) + 고해상도 변환 | **46 / 50** | 1 / 50 |
 
-## 1. 폴더 구조
+- 평가: CAUCAFall 실제 영상 100개를 **앱과 같은 코드**로 처리 ([RESULTS 20](docs/RESULTS.md))
+- 이 데이터는 학습에 쓰지 않았지만 **모델과 규칙을 고를 때 사용한 개발용**이라 실제보다 좋게 나왔을 수 있습니다. 따로 떼어 둔 최종 시험(URFD, Le2i)은 모든 개선이 끝난 뒤 한 번만 평가합니다.
 
-```
-3D_simul/
-├── src/sim3d/
-│   ├── paths.py            경로 관리 (모든 경로는 여기서만)
-│   ├── extract.py          GVHMR 실행 (원본 코드는 호출만)
-│   ├── convert.py          .pt → 쿼터니언 npz (+골반 높이, 관절 위치, 해상도)
-│   ├── compose.py          3분할 비교 영상 합성
-│   ├── blender_runner.py   WSL에서 Windows Blender를 화면 없이 실행
-│   └── blender/            Blender 안에서 실행되는 스크립트
-│       ├── make_tpose.py           MPFB 리그를 T포즈로 맞춰 tpose_ref 저장 (캐릭터마다 1회)
-│       ├── retarget.py             SMPL 회전 → MPFB 리그 (핵심)
-│       ├── render.py               캐릭터 애니메이션 PNG 렌더
-│       ├── show_smpl_skeleton.py   (검증) GVHMR 관절을 구로 표시
-│       └── diagnose.py             (검증) 부위별 뼈 방향 오차 측정
-├── scripts/run_stage1.py   1단계 전체 실행 진입점
-├── docs/                   매핑 표(bone_map.md), 결과 영상
-├── data/ outputs/ blender/ third_party/   ← git 제외
-```
+## 주요 기능
 
-단계 사이 파일 규칙 (클립 이름 `clip_id` 하나로 모든 위치가 정해짐)
+- **2단계 경보**: 넘어져서 바닥에 있으면 🔴 낙상, 스스로 앉거나 누우면 🟠 바닥 체류
+- **실시간 화면**: 웹캠·IP 카메라·영상 파일 입력, 여러 사람 추적, 3D 캐릭터가 동작을 따라 함
+- **경보 기록**: 전후 5초 클립, 판정 근거, 확인한 사람, 정탐·오탐 표시
+- **저해상도 대응**: 작은 영상은 자동으로 고해상도 변환 후 분석
+- **운영 모니터링**: 처리 속도·화면 지연·카메라 연결을 관찰하고 이상이 있으면 Discord로 알림
 
-```
-data/videos/{clip_id}.mp4                    입력
-third_party/GVHMR/outputs/demo/{clip_id}/    GVHMR 결과 (hmr4d_results.pt, preprocess/vitpose.pt)
-outputs/{clip_id}/smpl_rot.npz               변환 결과
-outputs/{clip_id}/character_frames/*.png     렌더 결과
-outputs/{clip_id}/compare.mp4                비교 영상
-```
+## 전체 흐름
 
-## 2. 환경 준비 (컴퓨터마다 1회)
-
-```bash
-# conda 환경 (Miniforge)
-cd ~/3D_simul/third_party && git clone https://github.com/zju3dv/GVHMR && cd GVHMR
-conda create -y -n gvhmr python=3.10 && conda activate gvhmr
-pip install chumpy --no-build-isolation      # chumpy 빌드 오류 회피
-pip install -r requirements.txt && pip install -e .
-conda install -y -c conda-forge ffmpeg
+```mermaid
+flowchart LR
+    subgraph 학습["① 합성데이터로 학습"]
+        A[실제 동작 영상] --> B[GVHMR<br/>3D 동작 추출]
+        B --> C[MPFB 캐릭터<br/>리타게팅·보정]
+        C --> D[3D 관절]
+        M[CMU 모캡<br/>줍기·무릎 꿇기 등] --> D
+        D --> E[가상 카메라로 투영<br/>2D 관절 + 상태 라벨]
+        E --> G[GRU 3개 앙상블]
+    end
+    subgraph 앱["② 산업안전 앱"]
+        V[카메라·영상] --> S[저해상도면<br/>고해상도 변환]
+        S --> P[YOLO11s-pose<br/>사람·관절 검출, 추적]
+        P --> J[최근 1초 관절로<br/>상태 판단]
+        J --> K[🔴 낙상 / 🟠 바닥 체류]
+        K --> W[웹 화면·경보 기록]
+    end
+    subgraph 운영["③ 모니터링"]
+        X[Prometheus] --> Y[Grafana] --> Z[Discord 알림]
+    end
+    G --> J
+    W -. /metrics .-> X
 ```
 
-- 모델 파일은 `third_party/GVHMR/inputs/checkpoints/`에 둔다 (SMPL·SMPL-X는 공식 사이트 가입 후 다운로드, 재배포 금지라 git 제외).
-- Blender 5.2 + MPFB 확장 + makehuman system assets. 캐릭터 파일은 `blender/character_mpfb.blend`
-  (카메라·조명·바닥, `tpose_ref` 액션 포함).
-- Blender 위치가 다르면 `export BLENDER_EXE="/mnt/c/.../blender.exe"`.
+## 문제를 이렇게 풀었습니다
 
-## 3. 실행
-
-```bash
-cd ~/3D_simul && conda activate gvhmr
-PYTHONPATH=src python scripts/run_stage1.py test_01
-```
-
-단계별로 따로 실행할 때
-
-```bash
-PYTHONPATH=src python -m sim3d.extract test_01
-PYTHONPATH=src python -m sim3d.convert test_01
-PYTHONPATH=src python -m sim3d.blender_runner test_01
-PYTHONPATH=src python -m sim3d.compose test_01
-```
-
-## 4. 단계별 의사코드
-
-### convert.py
-```
-params = GVHMR 결과의 smpl_params_global (세계 좌표 기준)
-root_quat  = 축-각도 → 쿼터니언(w,x,y,z)        # 골반 회전
-joint_quat = body_pose(63)을 (21,3)로 나눠 쿼터니언  # 관절 21개, 부모 기준 회전
-joints     = SMPL-X 모델로 프레임별 관절 22개 위치 계산 (바닥 = 첫 프레임 최저점)
-rest_joints = 촬영자 체형으로 기준 자세 관절 위치 계산
-pelvis_height = 첫 프레임 골반 높이
-npz로 저장 (+ fps, 영상 해상도)
-```
-
-### retarget.py (핵심)
-```
-ref  = tpose_ref 액션에서 MPFB 본별 T포즈 방향
-corr = 팔다리 본만: MPFB T포즈 방향 → SMPL 기준 자세 방향 보정 회전
-for 프레임:
-    W[i] = 부모 회전들을 차례로 곱한 SMPL 관절 i의 월드 회전 (FK), Y-up → Z-up 변환
-    for MPFB 본 b (부모부터):
-        목표 월드 회전 = W[매핑된 관절] × corr[b] × ref[b]    # 척추는 위아래 관절 회전을 slerp로 섞음
-        로컬 회전 = 부모 기준으로 되돌린 값 → 키프레임
-    루트 이동 = SMPL 이동량 × (캐릭터 골반 높이 / 촬영자 골반 높이)
-접지:
-    무릎 위 몸과 무릎 아래의 최저점 차이로 접촉 부위 판단 (15cm↓ 엉덩이, 25cm↑ 발, 사이는 보간)
-    접촉 부위를 바닥(Z=0)에 맞추고, 바닥 아래로 파묻힌 발은 두 관절 IK로 무릎을 굽혀 올림
-    보정값은 앞뒤 5프레임 평균으로 떨림 제거
-```
-
-### compose.py
-```
-for 프레임:
-    패널1 = 원본
-    패널2 = 원본 + GVHMR 전처리의 ViTPose 17점 스켈레톤
-    패널3 = 캐릭터 렌더
-    높이 960으로 맞춰 가로로 이어 붙임
-mp4(H.264)로 저장
-```
-
-## 5. 문제 해결 기록 (test_01, 앉기 동작)
-
-| 문제 | 측정 | 원인 | 해결 |
+| 문제 | 알아낸 것 | 해결 | 결과 |
 |---|---|---|---|
-| 앉으면 몸이 뜸 | 최대 13cm | 촬영자와 캐릭터의 체형 차이 | 골반 높이 비율로 이동량 보정 |
-| 팔다리가 틀어짐 | 4~18도 (항상 일정) | SMPL 기준 자세가 완벽한 T포즈가 아님 | 팔다리에 기준 자세 보정 회전 |
-| 앉을수록 몸통이 숙여짐 | 11.9 → 26.8도 | 척추 매핑 위치 | 척추 높이 비율로 재분배 |
-| 엉덩이가 뜸 | 10.8cm | **GVHMR 추정 자체의 오차** (발이 엉덩이보다 낮음) | 접촉 판단 + 두 관절 IK |
-| 허리 꺾임 | 한 관절에 회전 집중 | 골반과 허리 회전 차이 | slerp로 척추 분산 |
-| 가슴·목 접힘 | spine01 60.8도, neck03 63.3도 | 척추에도 기준 자세 보정을 넣음 | 보정을 팔다리에만 적용 |
+| 합성 **이미지**로 YOLO를 학습하자 실제 사람을 못 찾음 (검출 98.7 → 26%) | 겉모습 차이 때문에 실제 사람을 잊음 | 사람 찾기는 기존 모델에 맡기고, 합성 **관절 움직임**만 학습 | 낙상 23 → 49/50, 오경보 22 → 2/50 |
+| 바닥에 앉는 동작을 낙상으로 판단 | 자세만 보고 붙인 라벨이 원인 | '스스로 바닥'을 따로 라벨링하고 2단계 경보로 분리 | 낙상 49/50 유지, 오경보 1/50 |
+| 저해상도에서 낙상을 놓침 (23/50) | 누운 사람의 검출이 무너짐 | 고해상도 변환 → 앱 방식 평가 → 회전 재검출 | 37 → 43 → 46/50 |
+| 변환을 켜면 실시간을 못 따라감 (16fps) | 결과를 CPU로 옮기며 약 13ms 낭비 | 계산을 GPU에서 끝내고 전송 (픽셀 동일) | 21fps |
+| 감지가 멈춰도 아무도 모름 | 쓰러짐 경보와 별개로 운영 알림이 필요 | 알림 4종을 만들고 **실제 장애를 일으켜 검증** | 처리 저하를 1분 안에 감지 |
 
-검증 도구: `show_smpl_skeleton.py`(정답 관절 표시), `diagnose.py`(부위별 각도 오차), 프레임별 최저점 측정.
+행마다 평가 방식과 모델 버전이 다르므로 숫자는 같은 행 안에서만 비교합니다. 채택하지 않은 실험과 이유까지 [RESULTS.md](docs/RESULTS.md)에 남겼습니다.
 
-## 6. 한계
+## 실행
 
-- 접지 보정은 몸 어딘가가 항상 바닥에 닿아 있다고 가정한다 (점프 같은 동작은 바닥에 눌림).
-- 손 위치는 맞추지 않는다 (팔 길이가 달라 손이 무릎을 약간 뚫거나 뜰 수 있음).
-- 척추·팔의 01/02 분할 본에 비틀림을 나눠 넣지 않는다.
+환경: WSL2 Ubuntu, RTX 3060 12GB, Python 3.11
+
+```bash
+conda create -y -n yolo python=3.11 && conda activate yolo
+pip install -r requirements-yolo.txt
+
+# 앱 → http://localhost:8100
+PYTHONPATH=src:. uvicorn apps.safety.server:app --host 0.0.0.0 --port 8100
+
+# 모니터링 → Grafana http://localhost:3100 (monitoring/.env 설정은 docs/MONITORING.md)
+docker compose -f monitoring/compose.yaml up -d
+```
+
+> 학습된 가중치와 데이터는 용량과 라이선스 때문에 저장소에 없습니다. 복제만으로는 앱이 실행되지 않으며, `runs/`와 `models/sr/`에 가중치가 필요합니다. 학습 방법은 [RESULTS.md](docs/RESULTS.md)를 참고하세요.
+
+평가 재현:
+
+```bash
+PYTHONPATH=src:. python scripts/eval_app.py --sr auto              # 원본
+DEGRADE=240 PYTHONPATH=src:. python scripts/eval_app.py --sr auto  # 저해상도
+```
+
+## 폴더 구조
+
+```
+src/sim3d/       공통 엔진: 검출·추적·고해상도 변환·3D 변환·Blender 합성
+src/fallguard/   쓰러짐 판단: GRU 분류기, 2단계 경보
+apps/safety/     산업안전 웹 앱 (FastAPI + WebSocket + Three.js)
+monitoring/      Prometheus·Grafana·Discord 알림 설정
+scripts/         학습·평가·측정·알림 검증
+docs/            설계와 실험 기록
+```
+
+| 문서 | 내용 |
+|---|---|
+| [RESULTS](docs/RESULTS.md) | 실험 결과와 채택·기각 이유 |
+| [ARCHITECTURE](docs/ARCHITECTURE.md) | 코드 구조와 한 프레임의 흐름 |
+| [PIPELINES](docs/PIPELINES.md) | 화면 버튼별 동작과 API |
+| [MONITORING](docs/MONITORING.md) | 지표, 알림 기준, 문제 해결 |
+| [STAGE1](docs/STAGE1.md) | 영상 → 3D 캐릭터 리타게팅 상세 |
+| [issues](docs/issues.md) | 리타게팅에서 겪은 문제와 해결 |
+| [ROADMAP](docs/ROADMAP.md) · [진행기록](docs/진행기록.md) | 계획과 현재 상태 |
+
+## 한계
+
+- 카메라 쪽으로 미끄러져 눕는 자세는 2D 관절만으로 서 있는 모습과 구분하기 어렵습니다. 바닥 평면을 추정해 해결할 계획입니다.
+- 세로 360 입력은 낙상 42/50으로 약합니다. 세로 480 이상을 권장합니다.
+- 저해상도 변환을 켜면 21fps로, 25fps 영상을 완전히 따라가지는 못합니다.
+
+## 다음 단계
+
+모캡 앱: 마커 없이 영상만으로 관절 데이터를 뽑아 캐릭터에 적용하고 BVH·FBX로 내보내기
+
+## 데이터·라이선스
+
+비상업 포트폴리오입니다. GMDCSA-24와 CAUCAFall(CC BY 4.0), CMU 모캡, GVHMR·SMPL(연구용) 등을 사용했습니다. 출처와 조건은 [DATA_SOURCES](docs/DATA_SOURCES.md)에 있습니다.
