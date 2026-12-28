@@ -7,6 +7,7 @@ import numpy as np
 
 from fallguard.alarm import is_down, new_alarm, shown_state, step_alarm
 from fallguard.classify import class_probs
+from fallguard.parts import judge_parts, remember, step_info
 from sim3d.kpt_seq import frames_needed
 from sim3d.pose import KPT_CONF
 from sim3d.track import base_person
@@ -48,23 +49,30 @@ def step_time(p, probs, fps):
 
 
 def update_person(p, xy, conf, model, fps, device, decide_at=None, frame_no=0):
-    keep_time(p, xy, conf >= KPT_CONF, frame_no)
-    p["buffer"].append((xy, conf >= KPT_CONF))
+    mask = conf >= KPT_CONF
+    keep_time(p, xy, mask, frame_no)
+    p["buffer"].append((xy, mask))
     p["last"] = frame_no
     probs = class_probs(model, p["buffer"], fps, device)
+    by_gru = probs is not None
+    if not by_gru:
+        probs = judge_parts(p, xy, mask, fps, frame_no)      # 관절이 모자랄 때: 부위 규칙 (RESULTS 41)
+    blind = step_info(p, probs is not None, fps)
     if probs is None:
         p["shown"].append(None)
-        return step_time(p, NORMAL, fps) if FILL_GAPS else None
+        return blind or (step_time(p, NORMAL, fps) if FILL_GAPS else None)
     started = step_time(p, probs, fps)
     p["raw"].append(int(probs.argmax()))
     p["shown"].append(shown_state(p["raw"]))
+    if by_gru:
+        remember(p, xy, mask, p["shown"][-1], frame_no)
     return started
 
 
 def tick_missing(people, active, fps):
     """이번 프레임에 안 보인 사람: 시간 기록에 normal 한 줄 (FILL_GAPS일 때). 새로 시작된 경보를 돌려준다."""
     if not FILL_GAPS:
-        return []
+        return [ev for ev in (step_info(p, False, fps) for pid, p in people.items() if pid not in active) if ev]
     started = [step_time(p, NORMAL, fps) for pid, p in people.items() if pid not in active]
     return [ev for ev in started if ev]
 
