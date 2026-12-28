@@ -46,7 +46,7 @@ from fallguard.classify import MIN_VISIBLE
 MIN_3D = 5      # 3D 멈춤 기준: 보이는 관절이 이보다 적으면 마지막 자세 유지 (손만 보이는 경우 등)
 ROOT_BODY = [5, 6, 11, 12, 13, 14, 15, 16]   # 거리 계산에 쓸 관절: 어깨·골반·무릎·발목 (팔·얼굴 제외)
 ROOT_CUTOFF, ROOT_BETA = 0.5, 0.5          # 위치 전용 One Euro: 관절보다 부드럽게
-CAM_AUTO = os.environ.get("CAM_AUTO", "0") == "1"   # [화면 전용] 걷는 사람으로 카메라 자세 자동 계산 (기본 끔 = 가정값 2.5m·25도·60도, RESULTS 36)
+CAM_AUTO = os.environ.get("CAM_AUTO", "1") != "0"   # [화면 전용] 걷는 사람으로 카메라 자세 자동 계산 (0 = 가정값 2.5m·25도·60도, RESULTS 36)
 GAP_SEC = 3.0   # [화면 전용] 넘어지던 사람이 끊기면 합성데이터 움직임으로 3D를 이어 가는 최대 시간 (RESULTS 23)
 HOLD_SEC = 0.5  # 화면 유지 시간: 검출이 잠깐 빠져도 깜빡이지 않게
 
@@ -107,6 +107,35 @@ def flipped(prev, new):
     a, b = torso_dir(prev), torso_dir(new)
     na, nb = np.linalg.norm(a), np.linalg.norm(b)
     return na > 0.1 and nb > 0.1 and a @ b / (na * nb) < 0
+
+TURN_ON = os.environ.get("TURN_FIX", "1") != "0"   # [화면 전용] 서 있는 사람의 몸 방향을 자세와 따로 다듬기 (RESULTS 38)
+TURN_SEC, TURN_SPEED = 0.5, 360.0                 # 앞뒤로 보는 시간(초) / 몸이 도는 최대 속도(도/초)
+
+
+def body_yaw(joints):
+    """몸이 향한 방향(도): 오른쪽 → 왼쪽 골반·어깨의 수평 방향."""
+    v = joints[11] - joints[12] + joints[5] - joints[6]
+    return float(np.degrees(np.arctan2(v[2], v[0])))
+
+
+def turn(joints, deg):
+    """골반(원점)을 지나는 세로 축으로 deg만큼 돌린다."""
+    c, s, out = np.cos(np.radians(deg)), np.sin(np.radians(deg)), np.array(joints, float)
+    x, z = out[..., 0].copy(), out[..., 2].copy()
+    out[..., 0], out[..., 2] = x * c - z * s, x * s + z * c
+    return out
+
+
+def angle_diff(a, b):
+    """a - b를 -180~180도로."""
+    return (a - b + 180) % 360 - 180
+
+
+def mean_yaw(yaws, offsets, sigma):
+    """가까운 프레임일수록 크게 쳐서 몸 방향의 평균을 낸다 (몇 프레임만 뒤집힌 것은 묻힌다)."""
+    r, w = np.radians(yaws), np.exp(-0.5 * (np.asarray(offsets) / sigma) ** 2)
+    return float(np.degrees(np.arctan2((w * np.sin(r)).sum(), (w * np.cos(r)).sum())))
+
 
 class Worker:
     def __init__(self):
@@ -259,6 +288,11 @@ class Worker:
         p["euro_at"] = frame_no
         down = p["shown"][-1] == 2                       # 강한 필터는 DOWN이 된 뒤에만 (넘어지는 중에는 빨리 따라가게)
         params = (LYING_CUTOFF, LYING_BETA) if lying and down else ()
+        if TURN_ON and p["shown"][-1] == 0 and f["x"] is not None:   # 몸이 뒤집혔으면 필터의 기억도 같이 돌려 몸이 찌그러지지 않게
+            jump = angle_diff(body_yaw(joints), body_yaw(f["x"][:-1].reshape(17, 3)))
+            if abs(jump) > 60:
+                for k in ("x", "dx"):
+                    f[k][:-1] = turn(f[k][:-1].reshape(17, 3), jump).ravel()
         out = one_euro(f, np.append(joints.ravel(), hip_h), dt, *params)
         p["pose3d"] = grounded((out[:-1].reshape(17, 3), float(out[-1])))
         return p["pose3d"]
@@ -368,34 +402,51 @@ class Worker:
 
     def smooth_centered(self, infos):
         """[화면 전용] 지연 버퍼 덕분에 앞뒤를 다 보고 고르게: 관절·골반 높이를 앞뒤 SMOOTH_K프레임 가우시안 평균.
-        뒤쪽은 이미 보낸 값, 앞쪽은 버퍼 안의 실제 관측값. 위치(root)는 발 고정 값을 그대로 둔다."""
-        out = []
+        서 있으면 몸 방향을 맞춰 놓고 평균한 뒤(앞모습·뒷모습이 섞이지 않게) 방향은 steady_yaw로 따로 정한다."""
+        out, span = [], max(SMOOTH_K, round(TURN_SEC * self.fps))
         for info in infos:
             pid = info["id"]
-            past = self.sent_3d.setdefault(pid, deque(maxlen=SMOOTH_K))
+            past = self.sent_3d.setdefault(pid, deque(maxlen=span))
             if "kpts3d" not in info:
                 out.append(info)
                 continue
-            future = [i for item in list(self.delayed)[:SMOOTH_K] for i in item[1]
+            future = [i for item in list(self.delayed)[:span] for i in item[1]
                       if i["id"] == pid and i.get("live") is True and "kpts3d" in i]
-            frames = list(past) + [(info["kpts3d"], info["hip_h"])] + [(i["kpts3d"], i["hip_h"]) for i in future]
-            center = len(past)
-            w = np.exp(-0.5 * ((np.arange(len(frames)) - center) / SMOOTH_SIGMA) ** 2)
+            frames = list(past) + [(np.asarray(i["kpts3d"], float), i["hip_h"]) for i in [info] + future]
+            center, standing = len(past), TURN_ON and info.get("state") == "NORMAL"
+            raw, yaws = frames[center][0], [body_yaw(k) for k, _ in frames]
+            near = range(max(0, center - SMOOTH_K), min(len(frames), center + SMOOTH_K + 1))
+            w = np.exp(-0.5 * ((np.array(near) - center) / SMOOTH_SIGMA) ** 2)
             w /= w.sum()
-            joints = sum(wi * np.asarray(k, float) for wi, (k, _) in zip(w, frames))
-            hip = float(sum(wi * h for wi, (_, h) in zip(w, frames)))
-            past.append((info["kpts3d"], info["hip_h"]))          # 평균에는 원래 값을 씀 (두 번 흐려지지 않게)
+            joints = sum(wi * (turn(frames[n][0], yaws[center] - yaws[n]) if standing else frames[n][0]) for wi, n in zip(w, near))
+            hip = float(sum(wi * frames[n][1] for wi, n in zip(w, near)))
+            past.append(frames[center])          # 평균에는 원래 값을 씀 (두 번 흐려지지 않게)
             smooth = dict(info)
-            smooth["kpts3d"] = [[round(float(v), 3) for v in j] for j in joints]
             smooth["hip_h"] = round(hip, 3)
-            raw = np.asarray(info["kpts3d"], float)
             if info.get("state") == "NORMAL" and info.get("root"):   # 딛는 발(더 낮은 발목)의 바닥 위치는 평균 전 그대로
                 k = 15 if raw[15, 1] <= raw[16, 1] else 16
                 dx, dz = joints[k, 0] - raw[k, 0], joints[k, 2] - raw[k, 2]
                 rx, rz = info["root"]
                 smooth["root"] = [round(rx - dx, 3), round(rz + dz, 3)]
+            if standing:
+                self.yaw_off[pid] = angle_diff(self.steady_yaw(pid, yaws, center), yaws[center])
+            else:                                                   # 넘어지기 시작하면 보정을 빠르게 줄여 실제 방향으로
+                self.yaw.pop(pid, None)
+                self.yaw_off[pid] = 0.8 * self.yaw_off.get(pid, 0.0)
+            joints = turn(joints, self.yaw_off[pid])
+            smooth["kpts3d"] = [[round(float(v), 3) for v in j] for j in joints]
             out.append(smooth)
         return out
+
+    def steady_yaw(self, pid, yaws, center):
+        """[화면 전용] 화면에 보일 몸 방향: 앞뒤 TURN_SEC의 평균 방향을 TURN_SPEED보다 빠르지 않게 따라간다."""
+        goal = mean_yaw(yaws, np.arange(len(yaws)) - center, max(TURN_SEC * self.fps / 2, 1))
+        last, sent = self.yaw.get(pid, (goal, self.sent))
+        if self.sent - sent <= 0.3 * self.fps:                      # 잠깐이라도 이어져 보였으면 도는 속도를 제한
+            step = TURN_SPEED * max(self.sent - sent, 1) / self.fps
+            goal = last + float(np.clip(angle_diff(goal, last), -step, step))
+        self.yaw[pid] = (goal, self.sent)
+        return goal
 
     def fill_gaps(self, infos):
         """3D가 끊긴(예측·멈춤·안 보임) 사람: 직전에 보낸 실제 자세와 버퍼 안 다음 실제 자세 사이를 잇는다.
@@ -457,7 +508,7 @@ class Worker:
         people, frame_no, rate = {}, 0, fps
         self.clips, self.open_alarms = ClipRecorder(fps), {}
         self.delayed, self.delay_n, self.last_live, self.sent = deque(), round(DELAY_SEC * fps), {}, 0
-        self.sent_3d = {}
+        self.sent_3d, self.yaw, self.yaw_off, self.fps = {}, {}, {}, fps
         self.camera = AutoCamera(source_label(source), DATA_DIR / "cameras.json") if CAM_AUTO else AutoCamera()
         metrics.set_running(True)
         while not self.stop_flag.is_set():

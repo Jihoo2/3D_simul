@@ -95,43 +95,127 @@ function groundCharacter(state) {
   model.updateMatrixWorld(true);
 }
 
-// 발 고정 (걸을 때 미끄러짐 방지): 바닥을 딛는 발(더 낮은 발)은 땅에 붙여 두고 몸을 옮긴다
-const FOOT_LOCK = false;    // 꺼 둠: 3D 발 높이가 흔들려 딛는 발 판정이 자주 바뀌고 몸이 밀림 (RESULTS 23)
-const FOOT = { L: "toe1-1.L", R: "toe1-1.R" };
-const STANCE_GAP = 0.02;     // 두 발 높이 차가 이보다 커야 딛는 발을 바꿈 (깜빡임 방지)
-const OFFSET_DECAY = 0.97;   // 관측 위치에서 너무 멀어지지 않게 매 프레임 조금씩 되돌림
-let stance = null;
-const stancePos = new THREE.Vector3();
-const footOffset = new THREE.Vector3();
+// 딛는 발 고정 (화면에 그리는 마지막 단계, RESULTS 37)
+// 서버의 발 고정은 관절 좌표 기준이라, 캐릭터 다리 길이와 걷기 보정이 더해지면 화면의 발은 다시 미끄러진다.
+// 딛는 발은 디딘 자리에 두고 엉덩이~발목을 IK로 다시 맞춘다. 몸은 옮기지 않는다. 발을 떼면 원래 자세로 부드럽게 돌아간다.
+const PLANT = true;
+const PLANT_KEEP = 0.2;      // 딛는 발을 바꾼 뒤 이 시간(초)은 다시 바꾸지 않음
+const PLANT_RELEASE = 0.12;  // 뗀 발이 원래 자세로 돌아가는 시간(초)
+const PLANT_BLEND = 0.08;    // 딛는 자세 ↔ 뗀 자세를 섞어 넘어가는 시간(초)
+const FOOT_LOW = 0.02;       // 다른 발보다 이만큼(m) 넘게 들려 있으면 딛는 발로 보지 않음
+const KNEE_MIN = 12;           // 딛는 다리도 이만큼은 굽혀 둔다(도)
+const KNEE_PEAK = 62, KNEE_GAIN = 1.35;   // 걸을 때 뗀 발의 무릎이 가장 많이 굽는 각도(CMU 걸음 기준, 도) / 최대 보정 배율
+const PLANT_MAX = 0.35;      // 원래 자세와 이보다 멀어지면(m) 디딘 자리를 끌어온다
+const LEG = { L: ["upperleg01.L", "lowerleg01.L", "foot.L"], R: ["upperleg01.R", "lowerleg01.R", "foot.R"] };
+const plant = { side: null, since: 0, t: 0, raw: null, speed: { L: 0, R: 0 }, spot: new THREE.Vector3(),
+  off: { L: new THREE.Vector3(), R: new THREE.Vector3() }, hold: { L: 0, R: 0 }, peak: { L: 62, R: 62 } };
 
-function lockFeet(state) {
-  if (state !== "NORMAL") {
-    stance = null;
-    footOffset.set(0, 0, 0);
-    return;
+function resetPlant() {
+  plant.side = plant.raw = null;
+  plant.off.L.set(0, 0, 0);
+  plant.off.R.set(0, 0, 0);
+}
+
+function footSpeeds(raw, dt) {
+  // 고정하기 전 두 발의 수평 속도 (0.1초 정도로 다듬음)
+  for (const k of ["L", "R"]) {
+    const v = plant.raw ? Math.hypot(raw[k].x - plant.raw[k].x, raw[k].z - plant.raw[k].z) / dt : 0;
+    plant.speed[k] += (v - plant.speed[k]) * Math.min(1, dt / 0.1);
   }
-  model.position.add(footOffset);
-  model.updateMatrixWorld(true);
-  const l = worldPos(FOOT.L), r = worldPos(FOOT.R);
-  const side = l.y < r.y - STANCE_GAP ? "L" : r.y < l.y - STANCE_GAP ? "R" : (stance ?? (l.y <= r.y ? "L" : "R"));
-  const foot = side === "L" ? l : r;
-  if (side === stance) {
-    const shift = new THREE.Vector3(stancePos.x - foot.x, 0, stancePos.z - foot.z);
-    footOffset.add(shift);
-    model.position.add(shift);
-  } else {
-    stance = side;
-    stancePos.copy(foot);
+  plant.raw = raw;
+}
+
+function stanceSide(now, raw) {
+  // 덜 움직이는 발이 딛는 발. 반대쪽이 확실히 느려지고, 들려 있지 않을 때만 바꾼다
+  if (!plant.side) return plant.speed.L <= plant.speed.R ? "L" : "R";
+  const other = plant.side === "L" ? "R" : "L";
+  const change = now - plant.since > PLANT_KEEP * 1000 && plant.speed[other] < 0.7 * plant.speed[plant.side]
+    && raw[other].y < raw[plant.side].y + FOOT_LOW;
+  return change ? other : plant.side;
+}
+
+function kneePoint(hip, knee, target, a, b) {
+  // 허벅지 a, 종아리 b로 hip에서 target에 닿을 때의 무릎 위치 (지금 굽힌 방향 유지)
+  const dir = target.clone().sub(hip), d = Math.min(Math.max(dir.length(), Math.abs(a - b) + 0.01), a + b - 0.002);
+  dir.normalize();
+  const along = (a * a - b * b + d * d) / (2 * d);
+  const bend = knee.clone().sub(hip);
+  bend.addScaledVector(dir, -bend.dot(dir));
+  if (bend.lengthSq() < 1e-6) bend.set(0, 0, 1);
+  return hip.clone().addScaledVector(dir, along).addScaledVector(bend.normalize(), Math.sqrt(Math.max(a * a - along * along, 0)));
+}
+
+function legTo(side, target) {
+  // 엉덩이~무릎~발목을 target에 맞추고 발의 방향은 그대로 둔다
+  const [up, low, foot] = LEG[side];
+  const hip = worldPos(up), knee = worldPos(low), ankle = worldPos(foot);
+  const footQ = bones[foot].getWorldQuaternion(new THREE.Quaternion());
+  const k = kneePoint(hip, knee, target, hip.distanceTo(knee), knee.distanceTo(ankle));
+  aim(up, low, k.clone().sub(hip));
+  aim(low, foot, target.clone().sub(worldPos(low)));
+  bones[foot].quaternion.copy(bones[foot].parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(footQ));
+  bones[foot].updateMatrixWorld(true);
+}
+
+function kneeBend(side) {
+  // 무릎을 굽힌 각도(도). 0 = 완전히 폄
+  const [up, low, foot] = LEG[side], knee = worldPos(low);
+  return 180 - THREE.MathUtils.radToDeg(worldPos(up).sub(knee).angleTo(worldPos(foot).sub(knee)));
+}
+
+function legReach(side, bend) {
+  // 무릎을 bend도 굽혔을 때 엉덩이~발목 거리
+  const [up, low, foot] = LEG[side], knee = worldPos(low);
+  const a = worldPos(up).distanceTo(knee), b = knee.distanceTo(worldPos(foot));
+  return Math.sqrt(a * a + b * b + 2 * a * b * Math.cos(THREE.MathUtils.degToRad(bend)));
+}
+
+function extraBend(side) {
+  // 걷는데 최근 가장 많이 굽힌 각도가 KNEE_PEAK보다 작으면, 뗀 발의 무릎을 그 비율만큼 더 굽힌다 (영상에서 작게 추정되는 것 보정)
+  const bend = kneeBend(side);
+  plant.peak[side] = Math.max(plant.peak[side] * 0.997, bend, 25);
+  const gain = Math.min(KNEE_PEAK / plant.peak[side], KNEE_GAIN);
+  return bend + Math.max(gain - 1, 0) * Math.max(bend - 15, 0) * gait.moving;
+}
+
+function placeFoot(side, raw, dt) {
+  // hold: 딛는 발이면 1로, 떼면 0으로. 뗀 발은 무릎 굽힘을 살리고, 딛는 발은 자리를 지킨다
+  const step = 1 - Math.exp(-dt / PLANT_BLEND), hip = worldPos(LEG[side][0]);
+  plant.hold[side] += ((side === plant.side ? 1 : 0) - plant.hold[side]) * step;
+  const planted = raw.clone().add(plant.off[side]);
+  const free = planted.clone().sub(hip).setLength(legReach(side, extraBend(side))).add(hip);
+  const spot = free.lerp(planted, plant.hold[side]).sub(hip);
+  const most = Math.max(raw.distanceTo(hip), legReach(side, KNEE_MIN));       // 다리가 일자로 펴지며 무릎이 튀지 않게
+  legTo(side, spot.clampLength(0, most).add(hip));
+}
+
+function plantFeet(state) {
+  const now = performance.now(), dt = Math.min(Math.max((now - plant.t) / 1000, 0.001), 0.1);
+  plant.t = now;
+  if (!PLANT || state !== "NORMAL") return resetPlant();
+  const raw = { L: worldPos("foot.L"), R: worldPos("foot.R") };
+  if (plant.raw && raw.L.distanceTo(plant.raw.L) > 0.5) resetPlant();   // 순간이동하면 새로 시작
+  footSpeeds(raw, dt);
+  const side = stanceSide(now, raw);
+  if (side !== plant.side) {
+    plant.side = side;
+    plant.since = now;
+    plant.spot.copy(raw[side]).add(plant.off[side]);
   }
-  footOffset.multiplyScalar(OFFSET_DECAY);
-  model.updateMatrixWorld(true);
+  plant.off[side].set(plant.spot.x - raw[side].x, 0, plant.spot.z - raw[side].z);
+  if (plant.off[side].length() > PLANT_MAX) {
+    plant.off[side].setLength(PLANT_MAX);
+    plant.spot.copy(raw[side]).add(plant.off[side]);
+  }
+  plant.off[side === "L" ? "R" : "L"].multiplyScalar(Math.exp(-dt / PLANT_RELEASE));
+  for (const k of ["L", "R"]) placeFoot(k, raw[k], dt);
 }
 
 // 걷기 보정 (산업안전 화면 전용 가공 — 판단·기록·모캡 앱에는 쓰지 않음)
 // 멀리 있어 다리 벌림이 2D에 안 찍히면, 실제 이동 속도에 맞춰 다리·무릎·팔 흔들기를 덧붙인다.
 // 보폭·각도는 고정값 없이 계산: 보폭 = 다리 길이 × (0.3 + 0.37 × 속도), 가까이서 관측한 실제 보폭으로 사람별 비율 학습
 const GAIT_ON = true;
-const gait = { phase: 0, speed: 0, lastHip: null, lastT: 0, peak: 0, ratio: 1 };
+const gait = { phase: 0, speed: 0, lastHip: null, lastT: 0, peak: 0, ratio: 1, moving: 0 };
 
 function legLength(J) {
   const l = J[11].distanceTo(J[13]) + J[13].distanceTo(J[15]);
@@ -151,12 +235,13 @@ function gaitStep(J) {
   const base = L * Math.min(Math.max(0.3 + 0.37 * gait.speed, 0.3), 1.0);     // 보행 연구의 보폭-속도 관계
   gait.peak = Math.max(gait.peak * 0.995, spread);                              // 최근 최대 발 간격 ≈ 실제 보폭
   const moving = Math.min(Math.max((gait.speed - 0.25) / 0.5, 0), 1);
-  const closed = Math.min(Math.max(1 - spread / (0.5 * L), 0), 1);              // 발이 붙어 보일수록 1
+  const closed = Math.min(Math.max(1 - gait.peak / (0.5 * L), 0), 1);          // 최근 2~3초 동안 발이 계속 붙어 보일수록 1 (한 걸음마다 켜졌다 꺼지지 않게, RESULTS 37)
   if (moving > 0.5 && closed < 0.3) {                                           // 가까이서 다리가 잘 보일 때 사람별 비율 학습
     gait.ratio += 0.02 * (Math.min(Math.max(gait.peak / base, 0.6), 1.4) - gait.ratio);
   }
   const step = base * gait.ratio;
   gait.phase += Math.PI * gait.speed * dt / step;                                // 한 걸음마다 반 주기
+  gait.moving = moving;
   return { L, step, moving, closed };
 }
 
@@ -192,7 +277,7 @@ export function poseCharacter(J, state, live = true) {
   LIMBS.forEach(([b, e, s, t]) => aim(b, e, J[t].clone().sub(J[s])));
   applyGait(J, state);
   groundCharacter(state);
-  if (FOOT_LOCK) lockFeet(state);
+  plantFeet(state);
   mesh.material.color.setHex(STATE_COLOR[state] ?? STATE_COLOR.WAIT);
   mesh.material.opacity = typeof live === "number" ? live : (live ? 1 : 0.35);   // 끊긴 동안은 반투명: 실시간 자세가 아님을 표시
 }
