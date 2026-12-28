@@ -12,7 +12,7 @@ from ultralytics import YOLO
 
 from apps.safety import db, metrics
 from apps.safety.clips import ClipRecorder
-from apps.safety.config import SETTINGS
+from apps.safety.config import DATA_DIR, SETTINGS
 from apps.safety.sources import source_label, source_path
 from apps.safety.stream import entering_cut, frame_message, person_info, to_send_size
 from fallguard.alarm import flush_alarm
@@ -20,6 +20,7 @@ from fallguard.classify import WEIGHTS
 from fallguard.draw import draw_banner, draw_label, draw_person
 from fallguard.model import load_model
 from fallguard.person import new_person, update_person, worst_event
+from sim3d.camera_auto import AutoCamera
 from sim3d.enhance import load_sr, resolve_sr, upscale_frame
 from sim3d.lift import LIFT_WEIGHTS, lift_person, load_lifter
 from sim3d.pose import KPT_CONF, POSE, tracked_people
@@ -45,8 +46,7 @@ from fallguard.classify import MIN_VISIBLE
 MIN_3D = 5      # 3D 멈춤 기준: 보이는 관절이 이보다 적으면 마지막 자세 유지 (손만 보이는 경우 등)
 ROOT_BODY = [5, 6, 11, 12, 13, 14, 15, 16]   # 거리 계산에 쓸 관절: 어깨·골반·무릎·발목 (팔·얼굴 제외)
 ROOT_CUTOFF, ROOT_BETA = 0.5, 0.5          # 위치 전용 One Euro: 관절보다 부드럽게
-CAM_HEIGHT, CAM_PITCH = 2.5, 25.0   # [화면 전용] 카메라 높이(m)·내려다보는 각도(도) 가정 — 발 위치 → 바닥 좌표
-CAM_HFOV = 60.0   # [화면 전용] 카메라 가로 화각 가정(도) — 사람 위치(거리) 계산용
+CAM_AUTO = os.environ.get("CAM_AUTO", "0") == "1"   # [화면 전용] 걷는 사람으로 카메라 자세 자동 계산 (기본 끔 = 가정값 2.5m·25도·60도, RESULTS 36)
 GAP_SEC = 3.0   # [화면 전용] 넘어지던 사람이 끊기면 합성데이터 움직임으로 3D를 이어 가는 최대 시간 (RESULTS 23)
 HOLD_SEC = 0.5  # 화면 유지 시간: 검출이 잠깐 빠져도 깜빡이지 않게
 
@@ -198,6 +198,8 @@ class Worker:
             self.track_floor(p, fps)
             judge += time.perf_counter() - tj
             mask = conf >= KPT_CONF
+            if CAM_AUTO:
+                self.camera.add(p["label"], xy, conf, frame.shape[1], frame.shape[0], frame_no)
             if view_p(p, mask)["shown"][-1] is not None:
                 draw_person(img, box * s, xy * s, mask, view_p(p, mask)["shown"][-1])
             draw_label(img, box * s, p["label"], view_p(p, mask))
@@ -292,12 +294,13 @@ class Worker:
 
     def floor_point(self, u, v, width, height, plane_h=0.0):
         """화면 점 (u, v)가 바닥(높이 0)의 어디인지 [좌우 X, 앞쪽 거리 Z] (m). 카메라 높이·각도 가정. 바닥 위가 아니면 None."""
-        focal = width / (2 * np.tan(np.radians(CAM_HFOV) / 2))
-        dx, dy, th = (u - width / 2) / focal, (v - height / 2) / focal, np.radians(CAM_PITCH)
+        cam_h, pitch, hfov = self.camera.values()
+        focal = width / (2 * np.tan(np.radians(hfov) / 2))
+        dx, dy, th = (u - width / 2) / focal, (v - height / 2) / focal, np.radians(pitch)
         down = dy * np.cos(th) + np.sin(th)          # 시선이 아래로 향하는 정도
         if down <= 0.02:
             return None
-        t = (CAM_HEIGHT - plane_h) / down          # plane_h 높이의 수평면과 만나는 점
+        t = (cam_h - plane_h) / down          # plane_h 높이의 수평면과 만나는 점
         return np.array([t * dx, t * (np.cos(th) - dy * np.sin(th))])
 
     def root_position(self, p, xy, mask, lifted, width, frame_no, fps, height=None):
@@ -455,6 +458,7 @@ class Worker:
         self.clips, self.open_alarms = ClipRecorder(fps), {}
         self.delayed, self.delay_n, self.last_live, self.sent = deque(), round(DELAY_SEC * fps), {}, 0
         self.sent_3d = {}
+        self.camera = AutoCamera(source_label(source), DATA_DIR / "cameras.json") if CAM_AUTO else AutoCamera()
         metrics.set_running(True)
         while not self.stop_flag.is_set():
             ok, frame = cap.read()
