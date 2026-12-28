@@ -8,6 +8,7 @@ import torch.nn as nn
 
 from sim3d import paths
 from fallguard.model import CLASSES, FLOOR_CLASSES, FallGRU
+from sim3d.occlusion import visible
 from sim3d.kpt_seq import FLIP_IDX, T, features
 
 IMG_W, IMG_H = 960, 540
@@ -16,6 +17,9 @@ TARGET_Z = (0.5, 1.0)
 STEEP_HEIGHT, STEEP_DIST = (2.4, 3.2), (1.5, 4.0)   # 천장 모서리 CCTV: 좁은 방에서 가까이, 가파르게(약 20~60°) 내려다봄
 STEEP_PROB = 0.0   # --steep: 이 비율만큼 천장 CCTV 카메라로 뽑음 (RESULTS 21)
 JITTER = 0.4
+CUT_PROB = 0.0   # --cut: 이 비율만큼 낮고 가까운 카메라로 뽑고 몸에 가려진 관절을 지움 (RESULTS 42)
+CUT_HEIGHT, CUT_DIST, CUT_HFOV, CUT_DOWN = (0.5, 1.8), (1.6, 4.0), (50.0, 80.0), (-5.0, 25.0)   # 높이 m, 거리 m, 화각 도, 내려다보는 각도 도
+CUT_JITTER, CUT_KEEP, CUT_MIN, CUT_TRY = 0.8, 0.15, 4, 10   # 좌우 치우침 m / 가려져도 검출기가 맞히는 비율 / 마지막 프레임 최소 관절 / 다시 뽑는 횟수
 SPEED = (0.7, 1.4)
 NOISE = (0.005, 0.03)
 DROP = (0.0, 0.15)
@@ -126,6 +130,28 @@ def random_camera(rng, center):
     target = np.array([*(center + rng.uniform(-JITTER, JITTER, 2)), rng.uniform(*TARGET_Z)])
     focal = IMG_W / (2 * math.tan(math.radians(rng.uniform(*HFOV)) / 2))
     return pos, look_at(pos, target), focal
+
+
+def low_camera(rng, center):
+    """책상·선반 높이의 가까운 카메라. 사람 가운데를 겨누지 않아 넘어지면 화면 밖으로 잘린다."""
+    az, dist, height = rng.uniform(0, 2 * math.pi), rng.uniform(*CUT_DIST), rng.uniform(*CUT_HEIGHT)
+    pos = np.array([center[0] + math.sin(az) * dist, center[1] - math.cos(az) * dist, height])
+    aim_z = height - dist * math.tan(math.radians(rng.uniform(*CUT_DOWN)))
+    target = np.array([*(center + rng.uniform(-CUT_JITTER, CUT_JITTER, 2)), aim_z])
+    return pos, look_at(pos, target), IMG_W / (2 * math.tan(math.radians(rng.uniform(*CUT_HFOV)) / 2))
+
+
+def cut_view(rng, window, center):
+    """잘림 + 몸에 가려짐. 마지막 프레임에 관절이 CUT_MIN개는 보이는 카메라를 고른다. 못 찾으면 평소 카메라."""
+    for _ in range(CUT_TRY):
+        camera = low_camera(rng, center)
+        xy, mask = project(window, camera)
+        if mask[-1].sum() < CUT_MIN:
+            continue
+        mask = mask & (visible(window, camera[0]) | (rng.random(mask.shape) < CUT_KEEP))
+        if mask[-1].sum() >= CUT_MIN:
+            return xy, mask
+    return project(window, random_camera(rng, center))
 
 
 def project(pts, camera):
@@ -241,7 +267,8 @@ def make_sample(rng, clips, index, augment, low=()):
     window = window_kpts(kpts, end, rng.uniform(*SPEED) if augment else 1.0)
     if augment and USE_BODY:
         window = random_body(rng, window)
-    xy, mask = project(window, random_camera(rng, center))
+    cut = augment and rng.random() < CUT_PROB
+    xy, mask = cut_view(rng, window, center) if cut else project(window, random_camera(rng, center))
     if augment:
         xy, mask = add_noise(rng, xy, mask), drop_points(rng, mask)
         if BANK is not None and rng.random() < BANK_PROB:
@@ -288,6 +315,8 @@ def train_epoch(model, opt, X, y, device, batch=256):
 def main(args):
     global STEEP_PROB
     STEEP_PROB = args.steep
+    global CUT_PROB
+    CUT_PROB = args.cut
     global LOW_PROB
     LOW_PROB = args.low
     global BANK, BANK_PROB
@@ -322,7 +351,7 @@ def main(args):
             best, mark = f1, " *"
             torch.save({"state": model.state_dict(), "val_clips": sorted(val_names), "classes": n_classes}, out / "best.pt")
         rec = " ".join(f"{n} {r:.2f}" for n, r in zip(FLOOR_CLASSES, recall))
-        print(f"[seq] {epoch:2d} 손실 {loss:.3f} | 검증 재현율 {rec} | 쓰러짐 F1 {f1:.3f}{mark}")
+        print(f"[seq] {epoch:2d} 손실 {loss:.3f} | 검증 재현율 {rec} | 쓰러짐 F1 {f1:.3f}{mark}", flush=True)
     (out / "summary.json").write_text(json.dumps({"best_fall_f1": best}, indent=1))
     print(f"[seq] 최고 쓰러짐 F1 {best:.3f} → {out / 'best.pt'}")
 
@@ -336,6 +365,7 @@ if __name__ == "__main__":
     parser.add_argument("--floor", action="store_true")
     parser.add_argument("--steep", type=float, default=0.0, help="천장 CCTV 카메라 비율 (0~1)")
     parser.add_argument("--low", type=float, default=0.0, help="정상 표본 중 낮은 자세 비율 (0~1)")
+    parser.add_argument("--cut", type=float, default=0.0, help="낮은 카메라에 잘리고 가려진 표본 비율 (0~1)")
     parser.add_argument("--bank", action="store_true", help="실측 저해상도 관절 노이즈 증강 (runs/seq/kpt_noise.npz)")
     parser.add_argument("--bank-prob", type=float, default=BANK_PROB, help="실측 노이즈를 더할 샘플 비율")
     main(parser.parse_args())
