@@ -82,3 +82,12 @@
 - 이용 조건: 활용한 모델·서비스·연구 결과물은 영리·비영리로 쓸 수 있음(출처 표기 필요). 원본과 단순 가공본은 공개·공유·재배포할 수 없고, 국외 반출은 별도 합의가 필요함
 - 위치: 로컬 전용. 영상·화면 캡처·정답 파일은 저장소, 시연 영상, 외부 서비스에 올리지 않음
 - 용도: 버전 1의 최종 시험에 한 번 사용(2026-12-28). 시험이 끝난 뒤 버전 2의 학습·개발용으로 바꿈(2026-12-29)
+
+## 실제 일상 동작 데이터 (학습용, RESULTS 47)
+| 데이터셋 | 라이선스 | 출처·인용 |
+|---|---|---|
+| Video-Based Fall Detection Dataset (2,017 영상, 29명) | CC BY 4.0 | Ivan Ursul, figshare, DOI 10.6084/m9.figshare.28596332 (v2) |
+| Indoor Action Dataset (1,228 클립, 5명) | BSD 3-Clause (소개 페이지에는 CC BY 4.0) | Deniz, Ros, Ortigosa, Barranco, "Optimized Edge-Cloud System for Activity Monitoring Using Knowledge Distillation", Electronics 13(23), 4786, 2024 / DOI 10.5281/zenodo.14551902 |
+| GMDCSA-24 일상 영상 81개 | CC BY 4.0 | 위 표와 같음. 합성 검증에 쓰는 클립은 학습에서 뺌 |
+
+- 변형: 영상에서 2D 관절만 뽑아 1초 단위로 잘라 학습에 씀. 영상과 관절은 저장소에 올리지 않음
