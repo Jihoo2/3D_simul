@@ -1,7 +1,8 @@
 """버전 2 학습 (RESULTS 45): 합성 표본과 AI 허브 실제 관절을 반씩 섞어 GRU를 학습한다.
 실제 관절은 cache_aihub.py가 저장한 것(로컬 전용)을 앱과 같은 추적·1초 버퍼로 잘라 쓴다. 배우 24명을 학습 13 / 고르기 3 / 비교 8로 나눈다.
 사용: python scripts/train_real.py --prepare            실제 관절 창 만들기 (한 번)
-      python scripts/train_real.py --name real50_s1 --seed 1"""
+      python scripts/train_real.py --name real50_s1 --seed 1
+      두 명령에 --late-floor: 넘어진 지 오래된 창(넘어지는 움직임이 안 담김)을 '바닥'으로 가르친다 (RESULTS 46)"""
 import argparse
 import contextlib
 import io
@@ -26,6 +27,8 @@ SPLIT = {"train": 13, "pick": 3, "compare": 8}      # 배우 수: 학습 / 가�
 PER_SEC = 6                                         # 1초에 창 몇 개를 남길지
 NOT_FALL = 4                                        # 비낙상 영상: '정상 또는 바닥' (둘 중 무엇인지는 정답에 없음)
 LOW = 0.7                                           # 넘어진 뒤로 볼 기준: 관절 세로 길이가 서 있을 때의 70% 이하
+LATE_FLOOR = False                                  # --late-floor
+FALLEN_END, FLOOR_FROM = 1.7, 2.2                   # 시작 뒤 1.7초까지 쓰러짐, 2.2초부터 바닥 (사이는 버림)
 REAL = 0.5                                          # 학습 표본 중 실제 관절 비율
 
 
@@ -83,7 +86,15 @@ def frame_label(sec, height, stand):
         return 0
     if 0.2 <= sec <= 0.7:
         return 1
-    return 2 if sec >= 0.7 and height <= LOW * stand else None
+    if not (sec >= 0.7 and height <= LOW * stand):
+        return None
+    if not LATE_FLOOR or sec <= FALLEN_END:
+        return 2
+    return 3 if sec >= FLOOR_FROM else None
+
+
+def windows_dir():
+    return WINDOWS.with_name(WINDOWS.name + "_late") if LATE_FLOOR else WINDOWS
 
 
 def video_windows(path, info):
@@ -102,7 +113,7 @@ def prepare():
     info = load_info()
     group = split_actors(info)
     print("[real] 배우별 나누기:", dict(Counter(group.values())), "영상")
-    WINDOWS.mkdir(parents=True, exist_ok=True)
+    windows_dir().mkdir(parents=True, exist_ok=True)
     for g in ("train", "pick"):
         items = []
         names = [n for n in sorted(info) if group[n] == g and (CACHE / f"{n}.npz").exists()]
@@ -112,8 +123,8 @@ def prepare():
             if k % 300 == 0:
                 print(f"[real] {g} {k}/{len(names)}", flush=True)
         y = np.array([w[2] for w in items])
-        np.savez(WINDOWS / f"{g}.npz", xy=np.stack([w[0] for w in items]), mask=np.stack([w[1] for w in items]), y=y)
-        print(f"[real] {g}: 영상 {len(names)}개 → 창 {len(y)}개", {n: int((y == k).sum()) for k, n in enumerate(FLOOR_CLASSES[:3] + ["-", "비낙상"]) if n != "-"})
+        np.savez(windows_dir() / f"{g}.npz", xy=np.stack([w[0] for w in items]), mask=np.stack([w[1] for w in items]), y=y)
+        print(f"[real] {g}: 영상 {len(names)}개 → 창 {len(y)}개", {n: int((y == k).sum()) for k, n in enumerate([*FLOOR_CLASSES, "비낙상"])})
 
 
 # ---------- 섞어서 학습 ----------
@@ -171,7 +182,7 @@ def main(args):
     clips = ts.drop_extra_cmu(ts.load_clips())
     val_names = ts.split_clips(clips)
     train = {k: v for k, v in clips.items() if k not in val_names}
-    real = {g: dict(np.load(WINDOWS / f"{g}.npz")) for g in ("train", "pick")}
+    real = {g: dict(np.load(windows_dir() / f"{g}.npz")) for g in ("train", "pick")}
     device = "cuda" if torch.cuda.is_available() else "cpu"
     Xs, ys = ts.make_set({k: clips[k] for k in val_names}, ts.VAL_N, seed=999, augment=False)
     Xr, yr = real_set(real["pick"], ts.VAL_N, seed=999, augment=False)
@@ -196,7 +207,9 @@ if __name__ == "__main__":
     a = argparse.ArgumentParser()
     a.add_argument("--prepare", action="store_true")
     a.add_argument("--name", default="real50_s1")
+    a.add_argument("--late-floor", action="store_true")
     a.add_argument("--seed", type=int, default=1)
     a.add_argument("--epochs", type=int, default=30)
     a = a.parse_args()
+    LATE_FLOOR = a.late_floor
     prepare() if a.prepare else main(a)

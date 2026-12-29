@@ -1,6 +1,7 @@
 """지금 모델(cmu)과 버전 2(real50) 비교 (RESULTS 45). 저장한 관절로 판단만 다시 돌린다. 모두 개발용 데이터.
 AI 허브는 학습에 쓰지 않은 배우 8명의 영상(8방향 모두)만 쓴다. 화면에는 개수만 출력한다.
-사용: python scripts/compare_real.py"""
+사용: python scripts/compare_real.py --new real50late"""
+import argparse
 import contextlib
 import io
 
@@ -17,7 +18,6 @@ import replay_parts as rp
 import train_real as tr
 from sim3d.kpt_seq import features, resample
 
-NAMES = ("cmu", "real50")
 OFFICIAL = (168, 7, 6)                              # 최종 시험 2 결과 (RESULTS 43, 도구 검사용)
 OTHERS = ("원본", "240", "URFD", "Le2i")
 
@@ -76,9 +76,9 @@ def score_fast(items, models, device):
     return out
 
 
-def verdict(table, sizes):
+def verdict(table, sizes, name):
     """미리 정한 기준: AI 허브에서 분명히 좋아지고, 다른 네 데이터에서 나빠지지 않았는지."""
-    now, new, bad = table["cmu"], table["real50"], []
+    now, new, bad = table["cmu"], table[name], []
     fall, adl = sizes
     gain = 100 * (new["AI허브"][0] - now["AI허브"][0]) / fall
     fa_now, fa_new = 100 * now["AI허브"][1] / adl, 100 * new["AI허브"][1] / adl
@@ -99,25 +99,28 @@ def verdict(table, sizes):
     return "기준 통과" if not bad else "미달: " + ", ".join(bad)
 
 
-def main():
+def main(new):
+    names = ("cmu", new)
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    models, table = {n: cc.load(n, device) for n in NAMES}, {n: {} for n in NAMES}
+    models, table = {n: cc.load(n, device) for n in names}, {n: {} for n in names}
     same = rp.counts(score_fast(official_items(), {"cmu": models["cmu"]}, device)["cmu"])[:3]
     print(f"[real] 도구 검사: 최종 시험 2의 284개 → {same}", "(공식 결과와 일치)" if same == OFFICIAL else f"!! 공식 결과 {OFFICIAL}와 다름", flush=True)
     items = aihub_items()
     sizes = sum(i["fall"] for i, _ in items), sum(not i["fall"] for i, _ in items)
     for n, res in score_fast(items, models, device).items():
         red, fa, org, fall_org = table[n]["AI허브"] = rp.counts(res)
-        print(f"[real] AI허브 {n:6s} 낙상 🔴 {red}/{sizes[0]} ({100 * red / sizes[0]:.0f}%) 🟠 {fall_org} | 비낙상 🔴 {fa}/{sizes[1]} ({100 * fa / sizes[1]:.0f}%) 🟠 {org}", flush=True)
+        print(f"[real] AI허브 {n:10s} 낙상 🔴 {red}/{sizes[0]} ({100 * red / sizes[0]:.0f}%) 🟠 {fall_org} | 비낙상 🔴 {fa}/{sizes[1]} ({100 * fa / sizes[1]:.0f}%) 🟠 {org}", flush=True)
     person.class_probs = rp.memo_probs
     for data, rows in rp.datasets().items():
-        for n in NAMES:
+        for n in names:
             rp.MEMO.clear()
             table[n][data] = rp.counts(rp.score(rows, models[n], device))
             note = "" if n != "cmu" else ("  (아는 결과와 일치)" if table[n][data][:3] == rp.KNOWN[data] else f"  !! 아는 결과 {rp.KNOWN[data]}와 다름")
-            print(f"[real] {data:5s} {n:6s} 낙상 🔴 {table[n][data][0]} | 일상 🔴 {table[n][data][1]} 🟠 {table[n][data][2]}{note}", flush=True)
-    print("[판정] real50:", verdict(table, sizes))
+            print(f"[real] {data:5s} {n:10s} 낙상 🔴 {table[n][data][0]} | 일상 🔴 {table[n][data][1]} 🟠 {table[n][data][2]}{note}", flush=True)
+    print(f"[판정] {new}:", verdict(table, sizes, new))
 
 
 if __name__ == "__main__":
-    main()
+    a = argparse.ArgumentParser()
+    a.add_argument("--new", default="real50")
+    main(a.parse_args().new)
