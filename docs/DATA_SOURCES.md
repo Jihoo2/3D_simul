@@ -91,3 +91,8 @@
 | GMDCSA-24 일상 영상 81개 | CC BY 4.0 | 위 표와 같음. 합성 검증에 쓰는 클립은 학습에서 뺌 |
 
 - 변형: 영상에서 2D 관절만 뽑아 1초 단위로 잘라 학습에 씀. 영상과 관절은 저장소에 올리지 않음
+
+## HARE (최종 시험 3 전용, RESULTS 48)
+- Rabbi, Siraj, Chaman, Noor, Ahmed, Zereen, "HARE: An Indoor CCTV Video Dataset for Fall Detection under Bright and Dark Lighting Sessions", 2026 / DOI 10.5281/zenodo.24432867
+- 라이선스: CC BY 4.0. 단, README에서 연구 목적으로만 쓰고 참가자를 식별하지 말 것을 요청함 → 성능 시험에만 쓰고 학습에는 쓰지 않음
+- 영상·화면 캡처·영상별 결과는 저장소에 올리지 않음
