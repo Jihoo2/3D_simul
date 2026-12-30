@@ -3,7 +3,9 @@
 낮아진 뒤 안 보이거나 자세를 모르면 시간을 계속 센다. 단, LEAVE_SEC 이상 서 있다가 안 보이면 걸어 나간 것으로 본다."""
 import numpy as np
 
-CHECK_SEC, URGENT_SEC, UP_SEC, LEAVE_SEC = 2.0, 10.0, 3.0, 1.0
+CHECK_SEC, URGENT_SEC, LEAVE_SEC = 2.0, 10.0, 1.0
+MODE = "old"                                          # 서 있는 동안: old 계속 셈 / P 세지 않고 3초면 회복 / Q 세지 않고 1초면 회복 (RESULTS 53)
+UP_SEC = {"old": 3.0, "P": 3.0, "Q": 1.0}
 LYING_SHARE = 0.2                                     # 낮아진 동안 기울었거나 아주 낮은 프레임이 이 비율 이상이면 누운 근거
 LOW, VERY_LOW = 0.7, 0.5                              # 서 있을 때 세로 길이에 대한 비율
 REF_MAX_SEC = 60.0                                    # 이보다 오래된 키는 쓰지 않음
@@ -91,16 +93,18 @@ def looks_lying(d):
     return max(d["tilt"], d["flat"]) >= LYING_SHARE * max(d["seen"], 1)
 
 
-def step_down(d, state, dt):
+def step_down(d, state, dt, mode=MODE):
     """프레임마다 한 번. 새로 생긴 알림('floor' / 'check' / 'urgent' / 'up')이나 None. check 뒤에 누운 근거가 생기면 urgent로 올린다."""
     if state is None and d["up"] >= LEAVE_SEC:
         state = "up"
     if state == "up":
         d["up"] += dt
-        if d["low"] and d["up"] >= UP_SEC:
+        if d["low"] and d["up"] >= UP_SEC[mode]:
             sent = d["sent"]
             d.update(low=0.0, up=0.0, sent=None, seen=0, tilt=0, flat=0)
             return "up" if sent else None
+        if mode != "old":                             # 서 있는 동안에는 시간을 세지도, 알리지도 않는다
+            return None
     elif state == "low":
         d["up"] = 0.0
     if state != "low" and not d["low"]:

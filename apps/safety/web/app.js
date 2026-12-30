@@ -2,6 +2,7 @@
 const $ = (id) => document.getElementById(id);
 const LABEL = { urgent: "긴급 · 못 일어남", fall: "긴급 · 낙상", floor: "확인 필요" };
 const CHECK_SEC = 2;       // 낮은 자세가 이만큼 이어지면 사람 목록에 시간을 보여 줌 (fallguard.down)
+const STATE_TEXT = { NORMAL: "정상", FALLING: "넘어지는 중", DOWN: "바닥", WAIT: "대기" };
 const STATE_COLOR = { NORMAL: "green", FALLING: "amber", DOWN: "red", WAIT: "gray" };
 const REPEAT_MS = 30000;   // 결정 5: 확인 안 하면 30초마다 소리
 const URGENT_MS = 5000;    // 못 일어나는 긴급은 5초마다
@@ -82,7 +83,7 @@ async function startAnalysis() {
 // ---------- 모니터링: WebSocket ----------
 function renderPeople(people) {
   $("people").innerHTML = people.map((p) =>
-    `<li><b class="mono">ID ${p.id}</b><span class="badge ${STATE_COLOR[p.state]}">${p.state}</span>` +
+    `<li><b class="mono">ID ${p.id}</b><span class="badge ${STATE_COLOR[p.state]}">${STATE_TEXT[p.state]}</span>` +
     (p.event ? `<span class="badge ${p.event === "fall" ? "red" : "amber"}">${LABEL[p.event]}</span>` : "") +
     (p.down_sec >= CHECK_SEC ? `<span class="badge ${p.urgent ? "red" : "amber"}">낮은 자세 ${p.down_sec}초</span>` : "") + "</li>"
   ).join("") || '<li class="muted">사람 없음</li>';
@@ -106,6 +107,7 @@ function connectWs() {
     const m = JSON.parse(e.data);
     if (m.type === "frame") onFrame(m);
     if (m.type === "alarm") onAlarm(m);
+    if (m.type === "recovered") onRecovered(m);
   };
   ws.onclose = () => setTimeout(connectWs, 2000);
 }
@@ -129,6 +131,15 @@ function onAlarm(m) {
   beep();
   clearInterval(beepTimer);
   beepTimer = setInterval(beep, m.level === "urgent" ? URGENT_MS : REPEAT_MS);
+  loadRecent();
+}
+function onRecovered(m) {
+  if (currentAlarm && m.ids.includes(currentAlarm.id)) {   // 일어나면 소리를 끄고 배너를 초록으로 (확인은 그대로 받음)
+    clearInterval(beepTimer);
+    $("banner-text").textContent = `일어남 · ID ${m.person} · ${LABEL[currentAlarm.level]} ${currentAlarm.time}`;
+    $("banner").className = "banner recovered";
+    currentAlarm = { ...currentAlarm, level: "recovered" };
+  }
   loadRecent();
 }
 function operatorName() {

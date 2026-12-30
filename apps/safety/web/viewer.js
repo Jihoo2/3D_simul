@@ -6,6 +6,7 @@ import { loadCharacter, poseCharacter, hideCharacter } from "./character.js";
 
 const SKELETON = [[0, 1], [0, 2], [1, 3], [2, 4], [5, 6], [5, 7], [7, 9], [6, 8], [8, 10],
   [5, 11], [6, 12], [11, 12], [11, 13], [13, 15], [12, 14], [14, 16]];
+const STATE_TEXT = { NORMAL: "정상", FALLING: "넘어지는 중", DOWN: "바닥", WAIT: "대기" };
 const STATE_COLOR = { NORMAL: 0x22c55e, FALLING: 0xf59e0b, DOWN: 0xef4444, WAIT: 0x9aa3b2 };
 const REF_DIST = 4.0;  // 실제 카메라에서 이 거리(m)에 선 사람이 3D 원점에 오게
 const HEIGHT = 1.7;    // 사람 박스의 긴 변을 이 크기로 맞춘다
@@ -123,7 +124,7 @@ function update(people) {
   const nowLive = live === 1;
   if (nowLive && !wasLive) slowUntil = performance.now() + 600;   // 예측 → 관측: 툭 바뀌지 않게
   wasLive = nowLive;   // 투명도: 관측 1 / 예측 0.6 / 끊김 0.35
-  document.getElementById("char-id").textContent = p ? `ID ${p.id} · ${p.state}${p.kpts3d ? " · 3D" : ""}` : "사람 없음";
+  document.getElementById("char-id").textContent = p ? `ID ${p.id} · ${STATE_TEXT[p.state]}${p.kpts3d ? " · 3D" : ""}` : "사람 없음";
   if (p && p.live === false) document.getElementById("char-id").textContent += p.pred ? " · 예측" : " · 끊김";
   if (!p) {
     visible.fill(false);

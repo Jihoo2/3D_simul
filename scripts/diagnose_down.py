@@ -14,12 +14,12 @@ import classify_misses as cm
 import compare_cut as cc
 import compare_real as cr
 import replay_down as rd
-from fallguard.down import RULE, VERY_LOW, new_down, posture, stand_height, step_down, torso_upright
+from fallguard.down import MODE, RULE, VERY_LOW, new_down, posture, stand_height, step_down, torso_upright
 
 SHARE, GRU_SEC = 0.2, 0.5      # 낮아진 동안 기울거나 아주 낮은 프레임의 비율 / GRU가 정상이 아니라고 본 시간
 
 
-def watch(frames, fps, rule=RULE):
+def watch(frames, fps, rule=RULE, mode=MODE):
     """긴급이 울린 때의 {기울기 비율, 아주 낮음 비율}. 울리지 않으면 None."""
     d, tilt, flat, low = new_down(), 0, 0, 0
     for k, f in enumerate(frames):
@@ -28,7 +28,7 @@ def watch(frames, fps, rule=RULE):
             ref = stand_height(d, k / fps, rule)
             low, tilt = low + 1, tilt + (torso_upright(*f) is False)
             flat += ref is not None and np.ptp(f[0][f[1], 1]) <= VERY_LOW * ref
-        if step_down(d, state, 1 / fps) in ("check", "urgent"):
+        if step_down(d, state, 1 / fps, mode) in ("check", "urgent"):
             return {"tilt": tilt / max(low, 1), "flat": flat / max(low, 1)}
         if d["low"] == 0:
             tilt = flat = low = 0

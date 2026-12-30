@@ -204,6 +204,8 @@ class Worker:
     def mark_recovered(self, p):
         for aid in p.get("alarm_ids", []):
             db.update(aid, recovered_at=datetime.now().isoformat(timespec="seconds"))
+        if p.get("alarm_ids"):
+            self.alarms.append({"type": "recovered", "ids": p["alarm_ids"], "person": p["label"]})
         p["alarm_ids"], p["urgent_id"] = [], None
 
     def track_floor(self, p, fps):
