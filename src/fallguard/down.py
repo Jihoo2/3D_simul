@@ -6,10 +6,13 @@ import numpy as np
 CHECK_SEC, URGENT_SEC, UP_SEC, LEAVE_SEC = 2.0, 10.0, 3.0, 1.0
 LYING_SHARE = 0.2                                     # 낮아진 동안 기울었거나 아주 낮은 프레임이 이 비율 이상이면 누운 근거
 LOW, VERY_LOW = 0.7, 0.5                              # 서 있을 때 세로 길이에 대한 비율
+REF_MAX_SEC = 60.0                                    # 이보다 오래된 키는 쓰지 않음
 REF_SEC = 5.0                                         # 서 있는 키는 최근 5초 안에서 (낮아진 동안에는 바꾸지 않음)
 SHOULDER, HIP, ANKLE, MIN_SEEN = [5, 6], [11, 12], [15, 16], 5
+LEG_MAX = 2.5
 LEG = 1.2                                             # 골반~발목이 어깨~골반의 이 배 이상이면 선 모양
 RULE = "A"                                            # 앱이 쓰는 규칙 (RESULTS 50)
+# F·G (RESULTS 52): 서 있는 키를 '선 모양'인 프레임에서만 잰다. 기준 키가 없을 때 F는 앉은 모양이면 낮음, G는 서 있음으로 본다
 RULES = ("A", "D", "E")                               # A 키만 / D A에서 선 모양은 뺌 / E D에서 발목이 안 보이는 선 몸통은 모름 (B·C는 탈락)
 
 
@@ -33,9 +36,19 @@ def standing_shape(xy, mask):
     return bool(a - h >= LEG * (h - s))
 
 
-def stand_height(d, now):
+def tall_shape(xy, mask):
+    """기준 키를 재도 되는 선 모양: 다리가 몸통의 LEG~LEG_MAX배 (허리를 숙이면 몸통이 짧아져 이 배를 넘음)."""
+    if not standing_shape(xy, mask):
+        return False
+    s, h, a = (xy[j][mask[j], 1].mean() for j in (SHOULDER, HIP, ANKLE))
+    return bool(a - h <= LEG_MAX * (h - s))
+
+
+def stand_height(d, now, rule=RULE):
     """최근 REF_SEC 동안 서 있던 세로 길이 (90%). 기록이 없으면 None."""
-    d["tall"] = [(t, v) for t, v in d["tall"] if now - t <= REF_SEC] if d["low"] == 0 else d["tall"]
+    if d["low"] == 0 and d["tall"]:
+        end = d["tall"][-1][0] if rule in "FG" else now          # F·G: 마지막으로 서 있던 때부터 거꾸로 REF_SEC
+        d["tall"] = [(t, v) for t, v in d["tall"] if end - t <= REF_SEC and now - t <= REF_MAX_SEC]
     return float(np.percentile([v for _, v in d["tall"]], 90)) if d["tall"] else None
 
 
@@ -44,16 +57,17 @@ def posture(d, xy, mask, now, rule=RULE):
     upright = torso_upright(xy, mask)
     if upright is None or mask.sum() < MIN_SEEN:
         return None
-    size, ref = float(np.ptp(xy[mask, 1])), stand_height(d, now)
+    size, ref = float(np.ptp(xy[mask, 1])), stand_height(d, now, rule)
+    shape = standing_shape(xy, mask) if upright else False
     if ref is None:
-        state = "up" if upright else "low"
+        state = "up" if upright and not (rule == "F" and shape is False) else "low"
     else:
         short = size <= LOW * ref
-        state = "low" if short and (rule in "ADE" or not upright or (rule == "C" and size <= VERY_LOW * ref)) else "up"
+        state = "low" if short and (rule in "ADEFG" or not upright or (rule == "C" and size <= VERY_LOW * ref)) else "up"
         if state == "low" and rule in "DE" and upright and size > VERY_LOW * ref:
             shape = standing_shape(xy, mask)
             state = "up" if shape else None if shape is None and rule == "E" else "low"
-    if state == "up" and upright and d["low"] == 0:
+    if state == "up" and upright and d["low"] == 0 and (rule not in "FG" or tall_shape(xy, mask)):
         d["tall"].append((now, size))
     if state == "low":
         d["seen"] += 1
