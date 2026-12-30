@@ -5,7 +5,7 @@ from sim3d.draw import draw_skeleton
 
 NAMES = ["NORMAL", "FALLING", "DOWN", "DOWN"]
 COLORS = [(80, 200, 80), (0, 165, 255), (60, 60, 230), (0, 140, 255)]
-EVENTS = {"fall": ("FALL DETECTED", (40, 40, 220)), "floor": ("PERSON ON FLOOR", (0, 140, 255))}
+EVENTS = {"urgent": ("URGENT - NOT GETTING UP", (0, 0, 200)), "fall": ("FALL DETECTED", (40, 40, 220)), "floor": ("PERSON ON FLOOR", (0, 140, 255))}
 NEUTRAL, WAIT_COLOR = (200, 200, 200), (160, 160, 160)
 TIMELINE_H, TIMELINE_STEP = 14, 2
 

@@ -13,6 +13,7 @@ from ultralytics import YOLO
 from apps.safety import db, metrics
 from apps.safety.clips import ClipRecorder
 from apps.safety.config import DATA_DIR, SETTINGS
+from apps.safety.floor_watch import FloorWatch
 from apps.safety.sources import source_label, source_path
 from apps.safety.stream import entering_cut, frame_message, person_info, to_send_size
 from fallguard.alarm import flush_alarm
@@ -174,14 +175,36 @@ class Worker:
     def emit_alarm(self, level, p, source):
         now = datetime.now()
         aid = db.insert_alarm(now.isoformat(timespec="seconds"), source_label(source), p["label"], level)
-        fall, floor = p["alarm"]["last"]["scores"]
+        fall, floor = p["alarm"]["last"]["scores"] if p["alarm"]["last"] else (0.0, 0.0)   # 긴급은 GRU 판정 없이도 울림
         clip = self.clips.start(aid)
         db.update(aid, fall_score=round(fall, 2), floor_score=round(floor, 2), clip=clip)
-        self.open_alarms[p["label"]] = aid
+        p.setdefault("alarm_ids", []).append(aid)
+        if level == "urgent":
+            p["urgent_id"] = aid
+        else:
+            self.open_alarms[p["label"]] = aid
         metrics.count_alarm(level)
         self.alarms.append({"type": "alarm", "id": aid, "level": level, "person": p["label"],
                             "time": now.strftime("%H:%M:%S"), "fall_score": round(fall, 2),
                             "floor_score": round(floor, 2)})
+
+    def watch_floor(self, people, seen, frame_no, fps, source):
+        """못 일어나는 사람: 10초면 긴급 경보, 일어나면 회복 시각을 기록한다. 카메라는 실제 시간, 파일은 영상 시간으로 잰다."""
+        now = frame_no / fps if source["kind"] == "file" else time.monotonic()
+        for ev, p in self.watch.step(people, seen, now):
+            if ev == "urgent":
+                self.emit_alarm("urgent", p, source)
+            else:
+                self.mark_recovered(p)
+        if frame_no % max(1, round(fps)) == 0:
+            for p in [*people.values(), *self.watch.lost]:
+                if p.get("urgent_id"):
+                    db.update(p["urgent_id"], floor_sec=round(p["down"]["low"], 1))
+
+    def mark_recovered(self, p):
+        for aid in p.get("alarm_ids", []):
+            db.update(aid, recovered_at=datetime.now().isoformat(timespec="seconds"))
+        p["alarm_ids"], p["urgent_id"] = [], None
 
     def track_floor(self, p, fps):
         aid = self.open_alarms.get(p["label"])
@@ -216,7 +239,7 @@ class Worker:
         t2, judge = time.perf_counter(), 0.0
         img, s = to_send_size(big)    # 변환이 켜지면 고해상도 영상을 화면에 (박스·뼈대도 그 위에)
         s = s / k                      # 원본 좌표 → 화면 좌표 (k = 원본 폭 ÷ 변환 폭)
-        infos = []
+        infos, seen = [], {}
         for pid, box, xy, conf in found:
             p = get_person(people, pid, box, frame_no, fps, active, lambda: new_person(fps))
             p["box"] = box
@@ -227,6 +250,7 @@ class Worker:
             self.track_floor(p, fps)
             judge += time.perf_counter() - tj
             mask = conf >= KPT_CONF
+            seen[pid] = (xy, mask)
             if CAM_AUTO:
                 self.camera.add(p["label"], xy, conf, frame.shape[1], frame.shape[0], frame_no)
             if view_p(p, mask)["shown"][-1] is not None:
@@ -237,11 +261,14 @@ class Worker:
             info = person_info(p, box * s, xy * s, mask, lifted)
             info["live"] = p["live3d"]
             info["pred"] = p.get("pred3d", False)
+            info["down_sec"] = round(p.get("down", {}).get("low", 0.0))
             info["root"] = self.root_position(p, xy, mask, lifted, frame.shape[1], frame_no, fps, frame.shape[0])
             infos.append(info)
         infos += self.draw_held(img, s, people, active, frame_no, fps)
+        self.watch_floor(people, seen, frame_no, fps, source)
+        self.watch.keep_lost(people, frame_no, fps)
         forget_old(people, frame_no, fps)
-        event = worst_event(people)
+        event = "urgent" if self.watch.urgent_now(people) else worst_event(people)
         if event:
             draw_banner(img, event)
         self.record_stages(t0, t1, t2, judge, len(found), sr_name)
@@ -506,7 +533,7 @@ class Worker:
         cap = open_source(source_path(source["kind"], source["value"]))
         fps = cap.get(cv2.CAP_PROP_FPS) or 30
         people, frame_no, rate = {}, 0, fps
-        self.clips, self.open_alarms = ClipRecorder(fps), {}
+        self.clips, self.open_alarms, self.watch = ClipRecorder(fps), {}, FloorWatch()
         self.delayed, self.delay_n, self.last_live, self.sent = deque(), round(DELAY_SEC * fps), {}, 0
         self.sent_3d, self.yaw, self.yaw_off, self.fps = {}, {}, {}, fps
         self.camera = AutoCamera(source_label(source), DATA_DIR / "cameras.json") if CAM_AUTO else AutoCamera()

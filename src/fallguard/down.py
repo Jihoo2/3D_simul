@@ -8,6 +8,7 @@ LOW, VERY_LOW = 0.7, 0.5                              # 서 있을 때 세로 �
 REF_SEC = 5.0                                         # 서 있는 키는 최근 5초 안에서 (낮아진 동안에는 바꾸지 않음)
 SHOULDER, HIP, ANKLE, MIN_SEEN = [5, 6], [11, 12], [15, 16], 5
 LEG = 1.2                                             # 골반~발목이 어깨~골반의 이 배 이상이면 선 모양
+RULE = "A"                                            # 앱이 쓰는 규칙 (RESULTS 50)
 RULES = ("A", "D", "E")                               # A 키만 / D A에서 선 모양은 뺌 / E D에서 발목이 안 보이는 선 몸통은 모름 (B·C는 탈락)
 
 
@@ -37,7 +38,7 @@ def stand_height(d, now):
     return float(np.percentile([v for _, v in d["tall"]], 90)) if d["tall"] else None
 
 
-def posture(d, xy, mask, now, rule):
+def posture(d, xy, mask, now, rule=RULE):
     """'low' / 'up' / None(모름)"""
     upright = torso_upright(xy, mask)
     if upright is None or mask.sum() < MIN_SEEN:

@@ -1,9 +1,11 @@
 """바닥 체류 규칙 비교 (RESULTS 50). 이미 시험이 끝난 데이터의 저장된 관절만 쓴다 (모두 개발용).
 영상이 짧아 10초를 볼 수 없으므로, 마지막 1초를 앞뒤로 되풀이해 15초 이어 붙인 뒤 긴급이 울리는지 본다.
-사용: python scripts/replay_down.py"""
+사용: python scripts/replay_down.py          후보 비교 (끝을 이어 붙임)
+      python scripts/replay_down.py --long   고른 규칙이 실제 일상 영상에서 잘못 울리는 횟수 (이어 붙이지 않음, 12초 이상 영상만)"""
 import contextlib
 import io
 import json
+import sys
 from collections import defaultdict
 
 import numpy as np
@@ -15,7 +17,7 @@ import compare_cut as cc
 import compare_real as cr
 import eval_hare as hare
 import replay_parts as rp
-from fallguard.down import RULES, new_down, posture, step_down
+from fallguard.down import RULE, RULES, new_down, posture, step_down
 
 EXTRA = 15.0
 DAILY_DIR = ca.CACHE / "daily"
@@ -84,6 +86,23 @@ def choose(table):
     print("[선택]", {r: f"누운 낙상 {lying[r]:.1f}%, 일상 {daily[r]}" for r in RULES}, "→", min(left, key=daily.get))
 
 
+def long_test():
+    """일상 영상을 있는 그대로 흘려 긴급 횟수와 전체 시간을 센다."""
+    items, total = daily_items() + [("일상 | GMDCSA", p) for p in sorted((DAILY_DIR / "gmdcsa").glob("*.npz"))], defaultdict(lambda: [0, 0.0, 0])
+    for tag, path in items:
+        log, fps, n = cm.track(path)
+        if n / fps < 12:
+            continue
+        d, urgent = new_down(), 0
+        for k in range(n):
+            f = log.get(k)
+            urgent += step_down(d, posture(d, *f, k / fps, RULE) if f else None, 1 / fps) == "urgent"
+        for i, v in enumerate((1, n / fps / 60, urgent)):
+            total[tag][i] += v
+    for tag, (count, minutes, urgent) in sorted(total.items()):
+        print(f"{tag}: 영상 {count}개, {minutes:.1f}분, 긴급 {urgent}번")
+
+
 def main():
     with contextlib.redirect_stdout(io.StringIO()):
         falls = fall_items("cuda" if torch.cuda.is_available() else "cpu")
@@ -97,4 +116,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    long_test() if "--long" in sys.argv else main()

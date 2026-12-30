@@ -1,8 +1,10 @@
 // 산업안전 앱 화면: 버튼 하나당 함수 하나. 서버 주소는 docs/PIPELINES.md 기준.
 const $ = (id) => document.getElementById(id);
-const LABEL = { fall: "낙상", floor: "바닥 체류" };
+const LABEL = { urgent: "긴급 · 못 일어남", fall: "긴급 · 낙상", floor: "확인 필요" };
+const CHECK_SEC = 2;       // 낮은 자세가 이만큼 이어지면 사람 목록에 시간을 보여 줌 (fallguard.down)
 const STATE_COLOR = { NORMAL: "green", FALLING: "amber", DOWN: "red", WAIT: "gray" };
 const REPEAT_MS = 30000;   // 결정 5: 확인 안 하면 30초마다 소리
+const URGENT_MS = 5000;    // 못 일어나는 긴급은 5초마다
 const LOW_FPS = 10;        // 결정 4: 변환 중 이보다 느리면 경고만
 let currentAlarm = null, beepTimer = null, selectedId = null;
 
@@ -81,7 +83,8 @@ async function startAnalysis() {
 function renderPeople(people) {
   $("people").innerHTML = people.map((p) =>
     `<li><b class="mono">ID ${p.id}</b><span class="badge ${STATE_COLOR[p.state]}">${p.state}</span>` +
-    (p.event ? `<span class="badge ${p.event === "fall" ? "red" : "amber"}">${LABEL[p.event]}</span>` : "") + "</li>"
+    (p.event ? `<span class="badge ${p.event === "fall" ? "red" : "amber"}">${LABEL[p.event]}</span>` : "") +
+    (p.down_sec >= CHECK_SEC ? `<span class="badge ${p.down_sec >= 10 ? "red" : "amber"}">낮은 자세 ${p.down_sec}초</span>` : "") + "</li>"
   ).join("") || '<li class="muted">사람 없음</li>';
 }
 function onFrame(m) {
@@ -118,13 +121,14 @@ function beep() {
   } catch (e) { /* 소리를 못 내는 환경 */ }
 }
 function onAlarm(m) {
+  if (currentAlarm?.level === "urgent" && m.level !== "urgent") return loadRecent();   // 확인 안 한 긴급을 덮지 않음
   currentAlarm = m;
   $("banner-text").textContent = `${LABEL[m.level]} 감지 · ID ${m.person} · ${m.time}`;
   $("banner").className = "banner " + m.level;
   $("banner").hidden = false;
   beep();
   clearInterval(beepTimer);
-  beepTimer = setInterval(beep, REPEAT_MS);
+  beepTimer = setInterval(beep, m.level === "urgent" ? URGENT_MS : REPEAT_MS);
   loadRecent();
 }
 function operatorName() {
@@ -144,7 +148,7 @@ async function ackBanner() {
 async function loadRecent() {
   const list = (await api("/api/alarms")).slice(0, 5);
   $("recent").innerHTML = list.map((a) =>
-    `<li><span class="mono muted">${a.time.slice(11)}</span><b class="${a.level === "fall" ? "red" : "amber"}">${LABEL[a.level]}</b><span>ID ${a.person}</span></li>`
+    `<li><span class="mono muted">${a.time.slice(11)}</span><b class="${a.level === "floor" ? "amber" : "red"}">${LABEL[a.level]}</b><span>ID ${a.person}</span></li>`
   ).join("") || '<li class="muted">경보 없음</li>';
 }
 
@@ -153,6 +157,7 @@ function verdictText(a) {
   return a.verdict === "tp" ? "정탐" : a.verdict === "fp" ? `오탐 · ${esc(a.reason)}${a.note ? " (" + esc(a.note) + ")" : ""}` : "판정 대기";
 }
 function renderStats(s) {
+  $("s-urgent").textContent = s.urgent;
   $("s-fall").textContent = s.fall;
   $("s-floor").textContent = s.floor;
   $("s-pending").textContent = s.pending;
@@ -162,8 +167,8 @@ function renderRows(list) {
   $("rows").innerHTML = list.map((a) =>
     `<tr data-id="${a.id}" class="${a.id === selectedId ? "sel" : ""}"><td class="mono">${a.id}</td>` +
     `<td class="mono">${a.time.replace("T", " ")}</td><td>${esc(a.source)}</td><td class="mono">ID ${a.person}</td>` +
-    `<td><span class="badge ${a.level === "fall" ? "red" : "amber"}">${LABEL[a.level]}</span></td>` +
-    `<td class="mono">${a.floor_sec}초</td><td>${a.ack_by ? esc(a.ack_by) : "-"}</td><td>${verdictText(a)}</td></tr>`
+    `<td><span class="badge ${a.level === "floor" ? "amber" : "red"}">${LABEL[a.level]}</span></td>` +
+    `<td class="mono">${a.floor_sec}초${a.recovered_at ? " · 일어남" : ""}</td><td>${a.ack_by ? esc(a.ack_by) : "-"}</td><td>${verdictText(a)}</td></tr>`
   ).join("") || '<tr><td colspan="8" class="muted">경보 없음</td></tr>';
 }
 async function loadAlarms() {
@@ -182,7 +187,7 @@ async function renderDetail(a) {
   const reasons = await api("/api/reasons");
   const total = (a.fall_score ?? 0) + (a.floor_score ?? 0) || 1;
   $("detail").innerHTML =
-    `<div class="card-head"><span class="badge ${a.level === "fall" ? "red" : "amber"}">${LABEL[a.level]}</span>` +
+    `<div class="card-head"><span class="badge ${a.level === "floor" ? "amber" : "red"}">${LABEL[a.level]}</span>` +
     `<b>#${a.id} · ${a.time.replace("T", " ")} · ID ${a.person}</b></div>` +
     `<video src="/api/alarms/${a.id}/clip" controls playsinline></video>` +
     '<div id="replay3d"></div>' +

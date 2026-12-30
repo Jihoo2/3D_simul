@@ -56,13 +56,14 @@
 
 <section id="tab-alarms" class="pane" hidden>
   <div class="tiles">
-    <div class="tile"><span>낙상</span><b class="mono red" id="s-fall">0</b></div>
-    <div class="tile"><span>바닥 체류</span><b class="mono amber" id="s-floor">0</b></div>
+    <div class="tile"><span>긴급 · 못 일어남</span><b class="mono red" id="s-urgent">0</b></div>
+    <div class="tile"><span>긴급 · 낙상</span><b class="mono red" id="s-fall">0</b></div>
+    <div class="tile"><span>확인 필요</span><b class="mono amber" id="s-floor">0</b></div>
     <div class="tile"><span>판정 대기</span><b class="mono" id="s-pending">0</b></div>
     <div class="tile"><span>현장 정밀도 (정탐 / 판정)</span><b class="mono" id="s-prec">-</b></div>
   </div>
   <div class="filters">
-    <label>등급<select id="f-level"><option value="">전체</option><option value="fall">낙상</option><option value="floor">바닥 체류</option></select></label>
+    <label>등급<select id="f-level"><option value="">전체</option><option value="urgent">긴급 · 못 일어남</option><option value="fall">긴급 · 낙상</option><option value="floor">확인 필요</option></select></label>
     <label>판정<select id="f-verdict"><option value="">전체</option><option value="pending">판정 대기</option><option value="tp">정탐</option><option value="fp">오탐</option></select></label>
   </div>
   <div class="cols">

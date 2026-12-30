@@ -20,6 +20,8 @@ def connect():
 def init_db():
     with connect() as con:
         con.execute(SCHEMA)
+        if "recovered_at" not in [r["name"] for r in con.execute("PRAGMA table_info(alarms)")]:   # 예전 DB에 열 추가
+            con.execute("ALTER TABLE alarms ADD COLUMN recovered_at TEXT")
 
 
 def where_clause(filters, verdict):
@@ -44,7 +46,7 @@ def list_alarms(level=None, source=None, verdict=None):
 
 def stats():
     with connect() as con:
-        r = con.execute("SELECT SUM(level = 'fall') AS fall, SUM(level = 'floor') AS floor, "
+        r = con.execute("SELECT SUM(level = 'urgent') AS urgent, SUM(level = 'fall') AS fall, SUM(level = 'floor') AS floor, "
                         "SUM(verdict IS NULL) AS pending, SUM(verdict = 'tp') AS tp, "
                         "SUM(verdict = 'fp') AS fp FROM alarms").fetchone()
     d = {k: (r[k] or 0) for k in r.keys()}
@@ -68,7 +70,7 @@ def insert_alarm(time, source, person, level):
 
 
 UPDATABLE = {"floor_sec", "fall_score", "floor_score", "clip", "ack_at", "ack_by",
-             "verdict", "reason", "note", "verdict_at"}
+             "verdict", "reason", "note", "verdict_at", "recovered_at"}
 
 
 def update(alarm_id, **cols):
