@@ -1,4 +1,4 @@
-"""서 있는 동안 시간을 세는 방법 비교 (RESULTS 53): old / P / Q. 모두 개발용.
+"""서 있는 동안 시간을 세는 방법 비교 (RESULTS 53): old / S (P·Q는 탈락). 모두 개발용.
 사용: python scripts/compare_up.py"""
 import contextlib
 import io
@@ -11,7 +11,7 @@ import count_silent as cs
 import diagnose_down as dd
 import replay_down as rd
 
-MODES = ("old", "P", "Q")
+MODES = ("old", "S")
 
 
 def level(hit):
@@ -46,6 +46,8 @@ def main():
             by[tag, m] += lv == "🚨"
     for m in MODES:
         print(f"{m:3s} 누운 낙상 {total}: 🚨 {lying[m, '🚨']} 🟠 {lying[m, '🟠']} 없음 {lying[m, '없음']} | 앱 전체로 조용함 {silent[m]} | 일상 {minutes:.0f}분: 🚨 {urgent[m, '🚨']} 🟠 {urgent[m, '🟠']}")
+    log, fps, n = cm.track(rd.DAILY_DIR / "gmdcsa" / "ADL_S2_08.npz")
+    print("허리 숙이기 운동 영상:", {m: level(dd.watch([log.get(k) for k in range(n)], fps, mode=m)) for m in MODES})
     print("일상 🚨 자세히:", {t: [by[t, m] for m in MODES] for t in sorted({t for t, _ in by})})
     ok = [m for m in MODES if silent[m] <= silent["old"] and lying[m, "🚨"] >= 0.9 * total]
     print("[선택]", min(ok, key=lambda m: urgent[m, "🚨"]))
