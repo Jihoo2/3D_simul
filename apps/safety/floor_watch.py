@@ -9,6 +9,18 @@ LOST_MAX_SEC = 60.0      # 긴급을 알린 뒤에도 안 보이면 이 시간�
 NEAR = 1.0               # 마지막 박스 대각선 길이 안에 새 사람이 나타나면 같은 사람으로 본다
 
 
+def is_near(p, q):
+    return np.linalg.norm(box_center(p["box"]) - box_center(q["box"])) <= NEAR * box_diag(q["box"])
+
+
+def take_over(p, q):
+    """같은 사람이 두 번호로 잡혔다가 하나가 사라진 경우: 더 오래된 시간과 경보 기록을 남은 쪽으로 옮긴다."""
+    if q["down"]["low"] > p["down"]["low"]:
+        p["down"] = q["down"]
+    p["alarm_ids"] = q.get("alarm_ids", []) + p.get("alarm_ids", [])
+    p["urgent_id"] = p.get("urgent_id") or q.get("urgent_id")
+
+
 class FloorWatch:
     def __init__(self):
         self.lost, self.now = [], None
@@ -27,7 +39,7 @@ class FloorWatch:
 
     def start(self, p):
         """새 사람: 근처에서 누운 채 사라진 사람이 있으면 그 시간과 경보 기록을 이어받는다."""
-        near = [q for q in self.lost if np.linalg.norm(box_center(p["box"]) - box_center(q["box"])) <= NEAR * box_diag(q["box"])]
+        near = [q for q in self.lost if is_near(p, q)]
         if near:
             q = near[0]
             self.lost = [x for x in self.lost if x is not q]
@@ -42,7 +54,12 @@ class FloorWatch:
     def keep_lost(self, people, frame_no, fps):
         """추적 기록이 지워지기 직전에, 낮아진 채 안 보이는 사람을 옮겨 둔다 (forget_old 바로 앞에서 부름)."""
         limit = round(FORGET_SEC * fps)
-        self.lost += [p for p in people.values() if frame_no - p["last"] > limit and p.get("down", {}).get("low")]
+        for q in [p for p in people.values() if frame_no - p["last"] > limit and p.get("down", {}).get("low")]:
+            same = next((p for p in people.values() if p["last"] == frame_no and p.get("down", {}).get("low") and is_near(p, q)), None)
+            if same:                                 # 근처에 지금 보이는 낮은 자세의 사람이 있으면 같은 사람
+                take_over(same, q)
+            else:
+                self.lost.append(q)
 
     def urgent_now(self, people):
         return any(p.get("down", {}).get("sent") == "urgent" for p in [*people.values(), *self.lost])

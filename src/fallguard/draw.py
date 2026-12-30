@@ -27,10 +27,11 @@ def draw_status(frame, state, frame_no, run_len):
     cv2.putText(frame, text, (10, 58), cv2.FONT_HERSHEY_SIMPLEX, 0.7, state_color(state), 2)
 
 
-def draw_banner(frame, event):
+def draw_banner(frame, event, bottom=False):
     text, color = EVENTS[event]
-    cv2.rectangle(frame, (0, 0), (frame.shape[1], 36), color, -1)
-    put(frame, EVENT_KOREAN[event], text, (10, 29), 22, (255, 255, 255), 0)
+    y = frame.shape[0] - 36 if bottom else 0
+    cv2.rectangle(frame, (0, y), (frame.shape[1], y + 36), color, -1)
+    put(frame, EVENT_KOREAN[event], text, (10, y + 29), 22, (255, 255, 255), 0)
 
 
 def draw_timeline(frame, history):

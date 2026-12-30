@@ -273,7 +273,7 @@ class Worker:
         forget_old(people, frame_no, fps)
         event = "urgent" if self.watch.urgent_now(people) else worst_event(people)
         if event:
-            draw_banner(img, event)
+            draw_banner(img, event, bottom=True)     # 위쪽은 웹 배너가 덮음
         self.record_stages(t0, t1, t2, judge, len(found), sr_name)
         return img, infos, sr_name
 
