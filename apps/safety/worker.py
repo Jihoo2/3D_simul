@@ -172,14 +172,14 @@ class Worker:
         self.latest = msg
         self.seq += 1
 
-    def emit_alarm(self, level, p, source):
+    def emit_alarm(self, level, p, source, watched=False):
         now = datetime.now()
         aid = db.insert_alarm(now.isoformat(timespec="seconds"), source_label(source), p["label"], level)
         fall, floor = p["alarm"]["last"]["scores"] if p["alarm"]["last"] else (0.0, 0.0)   # 긴급은 GRU 판정 없이도 울림
         clip = self.clips.start(aid)
         db.update(aid, fall_score=round(fall, 2), floor_score=round(floor, 2), clip=clip)
         p.setdefault("alarm_ids", []).append(aid)
-        if level == "urgent":
+        if watched:                                  # 못 일어남(floor_watch)에서 온 경보: 지속 시간은 watch_floor가 적음
             p["urgent_id"] = aid
         else:
             self.open_alarms[p["label"]] = aid
@@ -189,13 +189,13 @@ class Worker:
                             "floor_score": round(floor, 2)})
 
     def watch_floor(self, people, seen, frame_no, fps, source):
-        """못 일어나는 사람: 10초면 긴급 경보, 일어나면 회복 시각을 기록한다. 카메라는 실제 시간, 파일은 영상 시간으로 잰다."""
+        """못 일어나는 사람: 10초면 긴급(누운 근거 있음) 또는 확인 필요, 일어나면 회복 시각을 기록한다. 카메라는 실제 시간, 파일은 영상 시간으로 잰다."""
         now = frame_no / fps if source["kind"] == "file" else time.monotonic()
         for ev, p in self.watch.step(people, seen, now):
-            if ev == "urgent":
-                self.emit_alarm("urgent", p, source)
-            else:
+            if ev == "up":
                 self.mark_recovered(p)
+            else:
+                self.emit_alarm("urgent" if ev == "urgent" else "floor", p, source, watched=True)
         if frame_no % max(1, round(fps)) == 0:
             for p in [*people.values(), *self.watch.lost]:
                 if p.get("urgent_id"):
@@ -262,6 +262,7 @@ class Worker:
             info["live"] = p["live3d"]
             info["pred"] = p.get("pred3d", False)
             info["down_sec"] = round(p.get("down", {}).get("low", 0.0))
+            info["urgent"] = p.get("down", {}).get("sent") == "urgent"
             info["root"] = self.root_position(p, xy, mask, lifted, frame.shape[1], frame_no, fps, frame.shape[0])
             infos.append(info)
         infos += self.draw_held(img, s, people, active, frame_no, fps)

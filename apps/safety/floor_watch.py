@@ -14,7 +14,7 @@ class FloorWatch:
         self.lost, self.now = [], None
 
     def step(self, people, seen, now):
-        """한 프레임. seen = {pid: (관절, 보임)}. 새로 생긴 [(알림, 사람)] ('urgent' / 'up')을 낸다."""
+        """한 프레임. seen = {pid: (관절, 보임)}. 새로 생긴 [(알림, 사람)] ('urgent' / 'check' / 'up')을 낸다."""
         dt = 0.0 if self.now is None else min(max(now - self.now, 0.0), 1.0)
         self.now = now
         for pid, p in people.items():
@@ -23,7 +23,7 @@ class FloorWatch:
         events = [(self.advance(p, seen.get(pid), now, dt), p) for pid, p in people.items()]
         events += [(self.advance(p, None, now, dt), p) for p in self.lost]
         self.lost = [p for p in self.lost if p["down"]["low"] and p["down"]["low"] < LOST_MAX_SEC]
-        return [(ev, p) for ev, p in events if ev in ("urgent", "up")]
+        return [(ev, p) for ev, p in events if ev in ("urgent", "check", "up")]
 
     def start(self, p):
         """새 사람: 근처에서 누운 채 사라진 사람이 있으면 그 시간과 경보 기록을 이어받는다."""

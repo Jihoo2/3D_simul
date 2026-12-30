@@ -38,7 +38,7 @@ def run(log, n, fps, rule):
         ev = step_down(d, posture(d, *f, k / fps, rule) if f else None, 1 / fps)
         if ev:
             sent.append((ev, k < n))
-    return any(e in ("floor", "urgent") and inside for e, inside in sent), any(e == "urgent" for e, _ in sent)
+    return any(e != "up" and inside for e, inside in sent), any(e in ("check", "urgent") for e, _ in sent)
 
 
 def measure(items):
@@ -96,7 +96,7 @@ def long_test():
         d, urgent = new_down(), 0
         for k in range(n):
             f = log.get(k)
-            urgent += step_down(d, posture(d, *f, k / fps, RULE) if f else None, 1 / fps) == "urgent"
+            urgent += step_down(d, posture(d, *f, k / fps, RULE) if f else None, 1 / fps) in ("check", "urgent")
         for i, v in enumerate((1, n / fps / 60, urgent)):
             total[tag][i] += v
     for tag, (count, minutes, urgent) in sorted(total.items()):

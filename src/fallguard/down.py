@@ -1,9 +1,10 @@
 """바닥 체류 시간 재기 (v1 확정 기준, RESULTS 50): GRU와 따로, 관절 위치만으로 '낮아진 채 못 일어남'을 센다.
-낮아진 뒤 CHECK_SEC → 확인 필요(floor), URGENT_SEC → 긴급(urgent), UP_SEC 동안 서 있으면 → 회복(up).
+낮아진 뒤 CHECK_SEC → 확인 필요(floor), URGENT_SEC → 누운 근거가 있으면 긴급(urgent) 없으면 확인 필요(check, RESULTS 51), UP_SEC 동안 서 있으면 → 회복(up).
 낮아진 뒤 안 보이거나 자세를 모르면 시간을 계속 센다. 단, LEAVE_SEC 이상 서 있다가 안 보이면 걸어 나간 것으로 본다."""
 import numpy as np
 
 CHECK_SEC, URGENT_SEC, UP_SEC, LEAVE_SEC = 2.0, 10.0, 3.0, 1.0
+LYING_SHARE = 0.2                                     # 낮아진 동안 기울었거나 아주 낮은 프레임이 이 비율 이상이면 누운 근거
 LOW, VERY_LOW = 0.7, 0.5                              # 서 있을 때 세로 길이에 대한 비율
 REF_SEC = 5.0                                         # 서 있는 키는 최근 5초 안에서 (낮아진 동안에는 바꾸지 않음)
 SHOULDER, HIP, ANKLE, MIN_SEEN = [5, 6], [11, 12], [15, 16], 5
@@ -13,7 +14,7 @@ RULES = ("A", "D", "E")                               # A 키만 / D A에서 선
 
 
 def new_down():
-    return {"tall": [], "low": 0.0, "up": 0.0, "sent": None}
+    return {"tall": [], "low": 0.0, "up": 0.0, "sent": None, "seen": 0, "tilt": 0, "flat": 0}
 
 
 def torso_upright(xy, mask):
@@ -54,18 +55,27 @@ def posture(d, xy, mask, now, rule=RULE):
             state = "up" if shape else None if shape is None and rule == "E" else "low"
     if state == "up" and upright and d["low"] == 0:
         d["tall"].append((now, size))
+    if state == "low":
+        d["seen"] += 1
+        d["tilt"] += not upright
+        d["flat"] += ref is not None and size <= VERY_LOW * ref
     return state
 
 
+def looks_lying(d):
+    """낮아진 동안 몸통이 기울었거나 키가 아주 낮았는지"""
+    return max(d["tilt"], d["flat"]) >= LYING_SHARE * max(d["seen"], 1)
+
+
 def step_down(d, state, dt):
-    """프레임마다 한 번. 새로 생긴 알림('floor' / 'urgent' / 'up')이나 None."""
+    """프레임마다 한 번. 새로 생긴 알림('floor' / 'check' / 'urgent' / 'up')이나 None. check 뒤에 누운 근거가 생기면 urgent로 올린다."""
     if state is None and d["up"] >= LEAVE_SEC:
         state = "up"
     if state == "up":
         d["up"] += dt
         if d["low"] and d["up"] >= UP_SEC:
             sent = d["sent"]
-            d.update(low=0.0, up=0.0, sent=None)
+            d.update(low=0.0, up=0.0, sent=None, seen=0, tilt=0, flat=0)
             return "up" if sent else None
     elif state == "low":
         d["up"] = 0.0
@@ -73,8 +83,10 @@ def step_down(d, state, dt):
         return None
     d["low"] += dt
     if d["low"] >= URGENT_SEC and d["sent"] != "urgent":
-        d["sent"] = "urgent"
-        return "urgent"
+        level = "urgent" if looks_lying(d) else "check"
+        started = level if level != d["sent"] else None
+        d["sent"] = level
+        return started
     if d["low"] >= CHECK_SEC and d["sent"] is None:
         d["sent"] = "floor"
         return "floor"

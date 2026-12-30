@@ -84,7 +84,7 @@ function renderPeople(people) {
   $("people").innerHTML = people.map((p) =>
     `<li><b class="mono">ID ${p.id}</b><span class="badge ${STATE_COLOR[p.state]}">${p.state}</span>` +
     (p.event ? `<span class="badge ${p.event === "fall" ? "red" : "amber"}">${LABEL[p.event]}</span>` : "") +
-    (p.down_sec >= CHECK_SEC ? `<span class="badge ${p.down_sec >= 10 ? "red" : "amber"}">낮은 자세 ${p.down_sec}초</span>` : "") + "</li>"
+    (p.down_sec >= CHECK_SEC ? `<span class="badge ${p.urgent ? "red" : "amber"}">낮은 자세 ${p.down_sec}초</span>` : "") + "</li>"
   ).join("") || '<li class="muted">사람 없음</li>';
 }
 function onFrame(m) {

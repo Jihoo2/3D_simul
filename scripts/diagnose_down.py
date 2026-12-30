@@ -26,7 +26,7 @@ def watch(frames, fps):
             ref = stand_height(d, k / fps)
             low, tilt = low + 1, tilt + (torso_upright(*f) is False)
             flat += ref is not None and np.ptp(f[0][f[1], 1]) <= VERY_LOW * ref
-        if step_down(d, state, 1 / fps) == "urgent":
+        if step_down(d, state, 1 / fps) in ("check", "urgent"):
             return {"tilt": tilt / max(low, 1), "flat": flat / max(low, 1)}
         if d["low"] == 0:
             tilt = flat = low = 0
