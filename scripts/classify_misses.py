@@ -13,6 +13,7 @@ import cache_app as ca
 import compare_cut as cc
 import compare_real as cr
 import eval_hare as hare
+import fallguard.person as person
 import replay_parts as rp
 from fallguard.classify import MIN_VISIBLE
 from sim3d.pose import KPT_CONF
@@ -119,9 +120,31 @@ def show(name, rows):
 def scored(items, model, device):
     """(영상, 관절 파일, daily의 결과) 목록"""
     falls = [({**i, "name": f"{i['group']}/{i['name']}"}, p) for i, p in items if i["fall"]]
-    with contextlib.redirect_stdout(io.StringIO()):
-        res = cr.score_fast(falls, {"daily": model}, device)["daily"]
-    return [(i, p, res[i["name"]][1]) for i, p in falls]
+    person.class_probs = rp.raw_probs          # 회전 재검출이 있으면 추적이 모델 결과에 따라 달라져 빠른 계산(score_fast)을 쓸 수 없음
+    out = []
+    for i, p in falls:
+        with contextlib.redirect_stdout(io.StringIO()):
+            alarms = rp.replay(p, model, device)
+        out.append((i, p, cr.ef.outcome({**i, "alarms": alarms})))
+    return out
+
+
+def lying_view(path, low, model, device):
+    """누워 있던 동안 GRU가 가장 많이 고른 종류. 판단이 없었으면 '판단 없음'."""
+    got = cr.collect(path)
+    use = [f for f in got[-max(1, round(low * float(np.load(path)["fps"]))):] if f is not None]
+    if not use:
+        return "판단 없음"
+    return ("정상", "넘어지는 중", "쓰러짐", "바닥")[Counter(cr.predict(model, use, device).argmax(1).tolist()).most_common(1)[0][0]]
+
+
+def show_long(rows, model, device):
+    """2초 넘게 누운 채 끝난 낙상: 알림별 개수와, 아무 알림이 없었던 이유"""
+    long = [r for r in rows if r["end"] == "누운 채 끝남" and r["low"] >= 2]
+    print("  2초 넘게 누운 채 끝난 낙상:", len(long), dict(Counter({"red": "🔴", "orange": "🟠"}.get(r["out"], "없음") for r in long)))
+    silent = [r for r in long if r["out"] in ("none", "early")]
+    print("    알림 없음의 누운 시간:", dict(Counter(bin_name(r["low"]) for r in silent)),
+          "| 그동안 GRU의 판단:", dict(Counter(lying_view(r["path"], r["low"], model, device) for r in silent)))
 
 
 def hare_falls():
@@ -134,9 +157,14 @@ def main():
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model, data = cc.load("daily", device), rp.datasets()
     print("영상 = 넘어지기 시작한 뒤 남은 길이의 중앙값 (HARE는 영상 전체 길이)")
-    show("HARE", [{**describe(i, p), "out": o} for i, p, o in hare_falls()])
+    print("HARE에서 회전 재검출된 관절:", sum(int(np.load(p)["rescued"].sum()) for p in hare.OUT.glob("*.npz")), "(0이어야 HARE 판정에 영향 없음)")
+    rows = [{**describe(i, p), "out": o, "path": p} for i, p, o in hare_falls()]
+    show("HARE", rows)
+    show_long(rows, model, device)
     for name, items in {"AI허브": cr.aihub_items(), "Le2i": data["Le2i"], "URFD": data["URFD"]}.items():
-        show(name, [{**describe(i, p), "out": o} for i, p, o in scored(items, model, device)])
+        rows = [{**describe(i, p), "out": o, "path": p} for i, p, o in scored(items, model, device)]
+        show(name, rows)
+        show_long(rows, model, device)
 
 
 if __name__ == "__main__":
