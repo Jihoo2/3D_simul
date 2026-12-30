@@ -17,7 +17,7 @@ RULES = ("A", "D", "E")                               # A 키만 / D A에서 선
 
 
 def new_down():
-    return {"tall": [], "low": 0.0, "up": 0.0, "sent": None, "seen": 0, "tilt": 0, "flat": 0}
+    return {"tall": [], "low": 0.0, "up": 0.0, "sent": None, "std": [], "seen": 0, "tilt": 0, "flat": 0}
 
 
 def torso_upright(xy, mask):
@@ -45,11 +45,19 @@ def tall_shape(xy, mask):
 
 
 def stand_height(d, now, rule=RULE):
+    """서 있는 키. H는 A와 G의 기준 키 중 큰 쪽 (A가 잡던 것은 그대로 잡는다)."""
+    if rule != "H":
+        return one_height(d, "tall", now, rule)
+    both = [v for v in (one_height(d, "tall", now, "A"), one_height(d, "std", now, "G")) if v is not None]
+    return max(both) if both else None
+
+
+def one_height(d, key, now, rule):
     """최근 REF_SEC 동안 서 있던 세로 길이 (90%). 기록이 없으면 None."""
-    if d["low"] == 0 and d["tall"]:
-        end = d["tall"][-1][0] if rule in "FG" else now          # F·G: 마지막으로 서 있던 때부터 거꾸로 REF_SEC
-        d["tall"] = [(t, v) for t, v in d["tall"] if end - t <= REF_SEC and now - t <= REF_MAX_SEC]
-    return float(np.percentile([v for _, v in d["tall"]], 90)) if d["tall"] else None
+    if d["low"] == 0 and d[key]:
+        end = d[key][-1][0] if rule in "FG" else now          # F·G: 마지막으로 서 있던 때부터 거꾸로 REF_SEC
+        d[key] = [(t, v) for t, v in d[key] if end - t <= REF_SEC and now - t <= REF_MAX_SEC]
+    return float(np.percentile([v for _, v in d[key]], 90)) if d[key] else None
 
 
 def posture(d, xy, mask, now, rule=RULE):
@@ -63,12 +71,14 @@ def posture(d, xy, mask, now, rule=RULE):
         state = "up" if upright and not (rule == "F" and shape is False) else "low"
     else:
         short = size <= LOW * ref
-        state = "low" if short and (rule in "ADEFG" or not upright or (rule == "C" and size <= VERY_LOW * ref)) else "up"
+        state = "low" if short and (rule in "ADEFGH" or not upright or (rule == "C" and size <= VERY_LOW * ref)) else "up"
         if state == "low" and rule in "DE" and upright and size > VERY_LOW * ref:
             shape = standing_shape(xy, mask)
             state = "up" if shape else None if shape is None and rule == "E" else "low"
     if state == "up" and upright and d["low"] == 0 and (rule not in "FG" or tall_shape(xy, mask)):
         d["tall"].append((now, size))
+        if rule == "H" and tall_shape(xy, mask):
+            d["std"].append((now, size))
     if state == "low":
         d["seen"] += 1
         d["tilt"] += not upright

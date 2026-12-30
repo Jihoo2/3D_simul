@@ -69,11 +69,11 @@ def show(name, total, hits, minutes=None):
 
 
 def compare_ref():
-    """A·F·G: 누운 낙상의 🚨·🟠·없음, 일상(12초 이상, 그대로)의 🚨·🟠"""
+    """A·H (F·G는 탈락): 누운 낙상의 🚨·🟠·없음, 일상(12초 이상, 그대로)의 🚨·🟠"""
     with contextlib.redirect_stdout(io.StringIO()):
         falls = [p for tag, p in rd.fall_items("cuda" if torch.cuda.is_available() else "cpu") if tag == "낙상 | 누운 채 끝남"]
     daily = [p for _, p in rd.daily_items()] + sorted((rd.DAILY_DIR / "gmdcsa").glob("*.npz"))
-    table = {r: {"낙상": Counter(), "일상": Counter()} for r in "AFG"}
+    table = {r: {"낙상": Counter(), "일상": Counter()} for r in "AH"}
     for kind, paths in (("낙상", falls), ("일상", daily)):
         for p in paths:
             log, fps, n = cm.track(p)
@@ -85,7 +85,7 @@ def compare_ref():
                 table[r][kind]["없음" if hit is None else "🚨" if max(hit["tilt"], hit["flat"]) >= SHARE else "🟠"] += 1
     for r, t in table.items():
         print(r, "누운 채 끝난 낙상", dict(t["낙상"]), "| 일상", dict(t["일상"]))
-    ok = [r for r in "FG" if table[r]["낙상"]["없음"] < table["A"]["낙상"]["없음"] and table[r]["낙상"]["🚨"] >= table["A"]["낙상"]["🚨"]
+    ok = [r for r in "H" if table[r]["낙상"]["없음"] < table["A"]["낙상"]["없음"] and table[r]["낙상"]["🚨"] >= table["A"]["낙상"]["🚨"]
           and table[r]["일상"]["🚨"] <= 1.1 * table["A"]["일상"]["🚨"] and table[r]["일상"]["🟠"] <= 1.5 * table["A"]["일상"]["🟠"]]
     print("[선택]", min(ok, key=lambda r: (table[r]["낙상"]["없음"], table[r]["일상"]["🚨"])) if ok else "A 유지")
 
