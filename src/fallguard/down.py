@@ -4,7 +4,7 @@
 import numpy as np
 
 CHECK_SEC, URGENT_SEC, LEAVE_SEC = 2.0, 10.0, 1.0
-MODE = "old"                                          # 서 있는 동안: old 계속 셈 / P 세지 않고 3초면 회복 / Q 세지 않고 1초면 회복 / S 똑바로 선 모습이 1초면 회복 (RESULTS 53)
+MODE = "S"                                            # 서 있는 동안: old 계속 셈 / P 세지 않고 3초면 회복 / Q 세지 않고 1초면 회복 / S 똑바로 선 모습이 1초면 회복 (RESULTS 53)
 UP_SEC = {"old": 3.0, "P": 3.0, "Q": 1.0, "S": 3.0}
 TALL, TALL_SEC = 0.85, 1.0                            # S: 선 모양이고 키가 서 있을 때의 85% 이상이면 똑바로 선 것
 LYING_SHARE = 0.2                                     # 낮아진 동안 기울었거나 아주 낮은 프레임이 이 비율 이상이면 누운 근거
