@@ -6,8 +6,9 @@ import numpy as np
 CHECK_SEC, URGENT_SEC, UP_SEC, LEAVE_SEC = 2.0, 10.0, 3.0, 1.0
 LOW, VERY_LOW = 0.7, 0.5                              # 서 있을 때 세로 길이에 대한 비율
 REF_SEC = 5.0                                         # 서 있는 키는 최근 5초 안에서 (낮아진 동안에는 바꾸지 않음)
-SHOULDER, HIP, MIN_SEEN = [5, 6], [11, 12], 5
-RULES = ("A", "B", "C")                               # A 키만 / B 키 + 몸통이 기울어짐 / C B 또는 키가 아주 낮음
+SHOULDER, HIP, ANKLE, MIN_SEEN = [5, 6], [11, 12], [15, 16], 5
+LEG = 1.2                                             # 골반~발목이 어깨~골반의 이 배 이상이면 선 모양
+RULES = ("A", "D", "E")                               # A 키만 / D A에서 선 모양은 뺌 / E D에서 발목이 안 보이는 선 몸통은 모름 (B·C는 탈락)
 
 
 def new_down():
@@ -20,6 +21,14 @@ def torso_upright(xy, mask):
         return None
     s, h = (xy[j][mask[j]].mean(0) for j in (SHOULDER, HIP))
     return bool(h[1] - s[1] > abs(h[0] - s[0]))
+
+
+def standing_shape(xy, mask):
+    """멀어져 작아졌을 뿐 서 있는 모양인지. 발목이 안 보이면 None."""
+    if not mask[ANKLE].any():
+        return None
+    s, h, a = (xy[j][mask[j], 1].mean() for j in (SHOULDER, HIP, ANKLE))
+    return bool(a - h >= LEG * (h - s))
 
 
 def stand_height(d, now):
@@ -38,7 +47,10 @@ def posture(d, xy, mask, now, rule):
         state = "up" if upright else "low"
     else:
         short = size <= LOW * ref
-        state = "low" if short and (rule == "A" or not upright or (rule == "C" and size <= VERY_LOW * ref)) else "up"
+        state = "low" if short and (rule in "ADE" or not upright or (rule == "C" and size <= VERY_LOW * ref)) else "up"
+        if state == "low" and rule in "DE" and upright and size > VERY_LOW * ref:
+            shape = standing_shape(xy, mask)
+            state = "up" if shape else None if shape is None and rule == "E" else "low"
     if state == "up" and upright and d["low"] == 0:
         d["tall"].append((now, size))
     return state

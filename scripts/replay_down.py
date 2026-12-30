@@ -1,4 +1,4 @@
-"""바닥 체류 규칙 A·B·C 비교 (RESULTS 50). 이미 시험이 끝난 데이터의 저장된 관절만 쓴다 (모두 개발용).
+"""바닥 체류 규칙 비교 (RESULTS 50). 이미 시험이 끝난 데이터의 저장된 관절만 쓴다 (모두 개발용).
 영상이 짧아 10초를 볼 수 없으므로, 마지막 1초를 앞뒤로 되풀이해 15초 이어 붙인 뒤 긴급이 울리는지 본다.
 사용: python scripts/replay_down.py"""
 import contextlib
@@ -76,6 +76,14 @@ def daily_items():
     return out + [(f"일상 | Indoor {kinds[p.name.split('_')[0]]}", p) for p in sorted((DAILY_DIR / "indoor").glob("*.npz")) if p.name.split("_")[0] in kinds]
 
 
+def choose(table):
+    """선택 기준: 누운 채 끝난 낙상의 긴급이 A보다 1%p 넘게 줄지 않은 것 중 일상 긴급이 가장 적은 것 (일어나기 제외)."""
+    lying = {r: 100 * np.mean([u for _, u in table["낙상 | 누운 채 끝남"][r]]) for r in RULES}
+    daily = {r: sum(u for tag, v in table.items() if tag.startswith("일상") and "일어나기" not in tag for _, u in v[r]) for r in RULES}
+    left = [r for r in RULES if lying[r] >= lying["A"] - 1]
+    print("[선택]", {r: f"누운 낙상 {lying[r]:.1f}%, 일상 {daily[r]}" for r in RULES}, "→", min(left, key=daily.get))
+
+
 def main():
     with contextlib.redirect_stdout(io.StringIO()):
         falls = fall_items("cuda" if torch.cuda.is_available() else "cpu")
@@ -85,6 +93,7 @@ def main():
         n = len(table[tag]["A"])
         cells = [f"{r}: 확인 {sum(c for c, _ in v)} ({100 * np.mean([c for c, _ in v]):.0f}%) 긴급 {sum(u for _, u in v)} ({100 * np.mean([u for _, u in v]):.0f}%)" for r, v in table[tag].items()]
         print(f"{tag} [{n}]  " + " | ".join(cells))
+    choose(table)
 
 
 if __name__ == "__main__":
