@@ -54,23 +54,26 @@ class ClipRecorder:
         self.fps = fps
         self.buffer = deque(maxlen=round(PRE_SEC * fps))   # (영상, 3D) 쌍
         self.jobs = []
+        self.lock = threading.Lock()                       # 경보(판단 스레드)와 프레임 추가(보내기 스레드)가 겹칠 수 있음
 
     def start(self, alarm_id):
         name = f"{alarm_id}.mp4"
-        self.jobs.append({"path": CLIP_DIR / name, "pose_path": CLIP_DIR / f"{alarm_id}.json",
-                          "frames": [img for img, _ in self.buffer], "poses": [m for _, m in self.buffer],
-                          "left": round(POST_SEC * self.fps)})
+        with self.lock:
+            self.jobs.append({"path": CLIP_DIR / name, "pose_path": CLIP_DIR / f"{alarm_id}.json",
+                              "frames": [img for img, _ in self.buffer], "poses": [m for _, m in self.buffer],
+                              "left": round(POST_SEC * self.fps)})
         return name
 
     def add_frame(self, img, people=None):
         meta = pose_meta(people)
-        self.buffer.append((img, meta))
-        for job in self.jobs:
-            job["frames"].append(img)
-            job["poses"].append(meta)
-            job["left"] -= 1
-        done = [j for j in self.jobs if j["left"] <= 0]
-        self.jobs = [j for j in self.jobs if j["left"] > 0]
+        with self.lock:
+            self.buffer.append((img, meta))
+            for job in self.jobs:
+                job["frames"].append(img)
+                job["poses"].append(meta)
+                job["left"] -= 1
+            done = [j for j in self.jobs if j["left"] <= 0]
+            self.jobs = [j for j in self.jobs if j["left"] > 0]
         for job in done:
             self.save(job)
 

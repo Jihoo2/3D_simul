@@ -14,6 +14,7 @@ from apps.safety import db, metrics
 from apps.safety.clips import ClipRecorder
 from apps.safety.config import DATA_DIR, SETTINGS
 from apps.safety.floor_watch import FloorWatch
+from apps.safety.pipeline import ahead
 from apps.safety.sources import source_label, source_path
 from apps.safety.stream import entering_cut, frame_message, person_info, to_send_size
 from fallguard.alarm import flush_alarm
@@ -143,6 +144,7 @@ class Worker:
         self.thread, self.stop_flag = None, threading.Event()
         self.latest, self.seq, self.alarms = None, 0, []
         self.clips, self.open_alarms = None, {}
+        self.pose_lock = threading.Lock()   # 검출기는 한 번에 한 곳에서만 쓴다
         self.status = {"running": False, "frames": 0, "error": None}
 
     def start(self, source):
@@ -225,20 +227,58 @@ class Worker:
         time.sleep(RECONNECT_SEC)
         return open_source(source_path(source["kind"], source["value"]))
 
-    def process(self, frame, frame_no, fps, pose, model, lifter, device, people, source):
+    def read_frames(self, cap, source):
+        """[1단계] 영상 읽기. (프레임, 걸린 시간)을 낸다. 카메라가 끊기면 다시 연결한다."""
+        try:
+            while not self.stop_flag.is_set():
+                t0 = time.perf_counter()
+                ok, frame = cap.read()
+                if ok:
+                    self.status["error"] = None
+                    metrics.set_source_up(True)
+                    yield frame, time.perf_counter() - t0
+                elif source["kind"] == "file":
+                    return
+                else:
+                    cap = self.reconnect(cap, source)
+        finally:
+            cap.release()
+
+    def detect(self, frame, frame_no, pose, device):
+        """고해상도 변환(켜졌을 때) + 관절 검출·추적. 좌표는 원본 프레임 기준."""
         t0 = time.perf_counter()
         sr_name = resolve_sr(SETTINGS["sr_mode"], frame.shape[0])
         sr = cached_sr(sr_name, device) if sr_name else None
         big = upscale_frame(sr, frame, frame_no) if sr else frame
         t1 = time.perf_counter()
-        result = pose.track(big, imgsz=960, conf=0.25, persist=True, tracker=TRACKER, verbose=False)[0]
+        with self.pose_lock:
+            result = pose.track(big, imgsz=960, conf=0.25, persist=True, tracker=TRACKER, verbose=False)[0]
         k = frame.shape[1] / big.shape[1]
         found = [(pid, box * k, xy * k, conf) for pid, box, xy, conf in tracked_people(result)]
-        lost = lost_pid(people, frame_no, fps) if rotate_on(sr_name) and not found else None   # 회전 재검출 (저해상도에서만)
-        if lost is not None and (not ROT_STATE or is_falling(people[lost])):   # [B] 넘어지던 사람만
-            found = [(q, b * k, x * k, c) for q, b, x, c in rescue_lost(pose, big, lost, people[lost]["box"] / k)]
-        active = {f[0] for f in found}
+        return {"frame": frame, "no": frame_no, "big": big, "sr_name": sr_name, "found": found,
+                "sr": t1 - t0, "pose": time.perf_counter() - t1}
+
+    def detect_all(self, frames, pose, device):
+        """[2단계] 프레임마다 관절 검출."""
+        for frame_no, (frame, read) in enumerate(frames):
+            yield {**self.detect(frame, frame_no, pose, device), "read": read}
+
+    def rescue(self, shot, people, fps, pose):
+        """회전 재검출 (저해상도에서만): 넘어지던 사람을 놓쳤으면 영상을 돌려 다시 찾는다."""
+        lost = lost_pid(people, shot["no"], fps) if rotate_on(shot["sr_name"]) and not shot["found"] else None
+        if lost is None or (ROT_STATE and not is_falling(people[lost])):   # [B] 넘어지던 사람만
+            return shot["found"]
+        k = shot["frame"].shape[1] / shot["big"].shape[1]
+        with self.pose_lock:
+            return [(q, b * k, x * k, c) for q, b, x, c in rescue_lost(pose, shot["big"], lost, people[lost]["box"] / k)]
+
+    def process(self, shot, fps, pose, model, lifter, device, people, source):
+        """검출 결과 한 장으로 판단·경보·그리기·3D."""
+        frame, frame_no, big = shot["frame"], shot["no"], shot["big"]
+        k = frame.shape[1] / big.shape[1]
         t2, judge = time.perf_counter(), 0.0
+        found = self.rescue(shot, people, fps, pose)
+        active = {f[0] for f in found}
         img, s = to_send_size(big)    # 변환이 켜지면 고해상도 영상을 화면에 (박스·뼈대도 그 위에)
         s = s / k                      # 원본 좌표 → 화면 좌표 (k = 원본 폭 ÷ 변환 폭)
         infos, seen = [], {}
@@ -274,17 +314,28 @@ class Worker:
         event = "urgent" if self.watch.urgent_now(people) else worst_event(people)
         if event:
             draw_banner(img, event, bottom=True)     # 위쪽은 웹 배너가 덮음
-        self.record_stages(t0, t1, t2, judge, len(found), sr_name)
-        return img, infos, sr_name
+        self.record_stages(shot, judge, time.perf_counter() - t2 - judge, len(found))
+        return img, infos
 
-    def record_stages(self, t0, t1, t2, judge, people, sr_name):
+    def record_stages(self, shot, judge, view, people):
         """M03·M05: 구간별 처리시간 (화면 = 검출 이후 전체 − 판정), 추적 인원, 변환 여부."""
-        metrics.observe_stage("sr", t1 - t0)
-        metrics.observe_stage("pose", t2 - t1)
-        metrics.observe_stage("judge", judge)
-        metrics.observe_stage("view3d", time.perf_counter() - t2 - judge)
+        for name, sec in (("read", shot["read"]), ("sr", shot["sr"]), ("pose", shot["pose"]), ("judge", judge), ("view3d", view)):
+            self.note(name, sec)
         metrics.set_people(people)
-        metrics.set_sr(sr_name is not None)
+        metrics.set_sr(shot["sr_name"] is not None)
+
+    def note(self, stage, sec):
+        metrics.observe_stage(stage, sec)
+
+    def judge_all(self, shots, fps, pose, model, lifter, device, source):
+        """[3단계] 판단·경보·그리기. (화면, 사람 정보, 변환 이름, 검출 시간, 판단·그리기 시간)을 낸다."""
+        people = {}
+        for shot in shots:
+            t0 = time.perf_counter()
+            img, infos = self.process(shot, fps, pose, model, lifter, device, people, source)
+            self.status["frames"] = shot["no"] + 1
+            yield img, infos, shot["sr_name"], shot["sr"] + shot["pose"], time.perf_counter() - t0
+        self.flush(people, fps, source)
 
     def stable_3d(self, p, lifted, mask, frame_no, fps):
         """[화면 전용] 3D 자세: 잘 잡히면 변환기 결과(필터), 아니면 낙상 모션 매칭 예측이나 마지막 자세.
@@ -530,49 +581,47 @@ class Worker:
                 self.emit_alarm(ev, p, source)
 
     def run(self, source):
+        """영상 읽기 → 관절 검출 → 판단·그리기 → 보내기. 앞 세 단계는 각자 스레드에서 미리 해 둔다."""
         device = "cuda" if torch.cuda.is_available() else "cpu"
         pose, model, lifter = YOLO(POSE), load_model(WEIGHTS, device), load_lifter(LIFT_WEIGHTS, device)
         motion_db("fall")   # 끊김 채우기용 합성 장면 미리 준비 (약 1초)
         cap = open_source(source_path(source["kind"], source["value"]))
-        fps = cap.get(cv2.CAP_PROP_FPS) or 30
-        people, frame_no, rate = {}, 0, fps
+        fps, height = cap.get(cv2.CAP_PROP_FPS) or 30, cap.get(cv2.CAP_PROP_FRAME_HEIGHT)
         self.clips, self.open_alarms, self.watch = ClipRecorder(fps), {}, FloorWatch()
         self.delayed, self.delay_n, self.last_live, self.sent = deque(), round(DELAY_SEC * fps), {}, 0
         self.sent_3d, self.yaw, self.yaw_off, self.fps = {}, {}, {}, fps
         self.camera = AutoCamera(source_label(source), DATA_DIR / "cameras.json") if CAM_AUTO else AutoCamera()
         metrics.set_running(True)
-        while not self.stop_flag.is_set():
-            ok, frame = cap.read()
-            if not ok:
-                if source["kind"] == "file":
-                    break
-                cap = self.reconnect(cap, source)
-                continue
-            self.status["error"] = None
-            metrics.set_source_up(True)
-            t0 = time.time()
-            img, infos, sr_name = self.process(frame, frame_no, fps, pose, model, lifter, device, people, source)
-            elapsed = time.time() - t0
-            rate = 0.9 * rate + 0.1 / max(elapsed, 1e-3)
+        shots = self.detect_all(ahead(self.read_frames(cap, source)), pose, device)
+        if not rotate_on(resolve_sr(SETTINGS["sr_mode"], height)):   # 저해상도는 판단 결과를 보고 다시 검출하므로 미리 하지 않는다
+            shots = ahead(shots)
+        self.send_all(ahead(self.judge_all(shots, fps, pose, model, lifter, device, source)), fps, source["kind"] == "file")
+        self.clips.finish()
+        metrics.set_source_up(False)
+
+    def send_all(self, judged, fps, paced):
+        """[4단계] 화면 내보내기. 파일은 원래 재생 속도에 맞춘다. 처리 FPS는 가장 느린 단계로 정해진다."""
+        rate, due = fps, time.perf_counter()
+        for img, infos, sr_name, detect, judge in judged:
+            t0 = time.perf_counter()
+            elapsed = detect + judge
             self.delayed.append((img, infos, rate, elapsed * 1000, sr_name))   # 판단·경보는 이미 끝남, 화면만 늦게
             if len(self.delayed) > self.delay_n:
                 self.send_delayed()
+            send = time.perf_counter() - t0
+            self.note("send", send)
+            rate = 0.9 * rate + 0.1 / max(detect, judge, send, 1e-3)
             self.record_frame(elapsed, rate, fps)
-            frame_no += 1
-            self.status["frames"] = frame_no
-            if source["kind"] == "file":
-                time.sleep(max(0.0, 1 / fps - elapsed))
+            due = max(due + 1 / fps, time.perf_counter())
+            if paced:
+                time.sleep(max(0.0, due - time.perf_counter()))
         while self.delayed:
             self.send_delayed()
-        self.flush(people, fps, source)
-        self.clips.finish()
-        cap.release()
-        metrics.set_source_up(False)
 
     def record_frame(self, elapsed, rate, fps):
         """M02·M03·M04: 프레임 수, 처리 FPS, 프레임 전체 시간, 화면 지연.
         지연 = 버퍼 프레임 수 ÷ 실제 프레임이 들어오는 속도(처리가 빨라도 원본 fps보다 빨리 들어오지 않음)."""
         metrics.count_frame()
         metrics.set_fps(rate)
-        metrics.observe_stage("total", elapsed)
+        self.note("total", elapsed)
         metrics.set_delay(len(self.delayed) / max(min(rate, fps), 1e-3))

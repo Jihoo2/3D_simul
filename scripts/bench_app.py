@@ -18,6 +18,7 @@ from sim3d.pose import POSE
 
 VIDEOS, OUT = paths.VIDEO_DIR / "jetson", paths.ROOT / "runs" / "eval" / "jetson"
 WARMUP = 30          # 처음 30프레임은 모델 준비 시간이 섞이므로 속도에서 뺀다
+STAGES = {"read": "영상 읽기", "sr": "고해상도 변환", "pose": "관절 검출", "judge": "낙상 판단", "view3d": "화면·3D", "send": "보내기"}
 KOREAN = {"fall": "🔴낙상", "floor": "🟠바닥", "urgent": "🚨긴급"}
 
 
@@ -42,7 +43,7 @@ class BenchWorker(app.Worker):
 
     def __init__(self):
         super().__init__()
-        self.events, self.ticks, self.parts = [], [], []
+        self.events, self.ticks, self.stages = [], [], {}
 
     def emit_alarm(self, level, p, source, watched=False):
         self.events.append([level, round(self.status["frames"] / self.fps, 1)])
@@ -53,8 +54,8 @@ class BenchWorker(app.Worker):
     def record_frame(self, elapsed, rate, fps):
         self.ticks.append(time.perf_counter())
 
-    def record_stages(self, t0, t1, t2, judge, people, sr_name):
-        self.parts.append([t1 - t0, t2 - t1, judge, time.perf_counter() - t2 - judge])
+    def note(self, stage, sec):
+        self.stages.setdefault(stage, []).append(sec * 1000)
 
 
 def full_speed():
@@ -72,18 +73,17 @@ def run_video(path):
     if w.status["error"]:
         raise SystemExit(f"[bench] {path.name}: {w.status['error']}")
     return {"events": w.events, "frames": len(w.ticks), "ms": [round(v * 1000, 2) for v in np.diff(w.ticks)[WARMUP:]],
-            "parts": (np.array(w.parts)[WARMUP:].mean(0) * 1000).round(1).tolist(),
+            "parts": {k: round(float(np.mean(v[WARMUP:])), 1) for k, v in w.stages.items()},
             "pose": np.array(TimedYOLO.speeds)[WARMUP:].mean(0).round(1).tolist()}
 
 
 def show_speed(rows):
     ms = np.concatenate([r["ms"] for r in rows.values()])
-    sr, pose, judge, view = np.mean([r["parts"] for r in rows.values()], axis=0)
-    print(f"\n속도: 평균 {1000 / ms.mean():.1f} FPS | 한 프레임 평균 {ms.mean():.1f} ms, 느린 5% {np.percentile(ms, 95):.1f} ms")
+    part = {k: np.mean([r["parts"][k] for r in rows.values()]) for k in STAGES}
     pre, net, post = np.mean([r["pose"] for r in rows.values()], axis=0)
-    print(f"구간(ms): 고해상도 변환 {sr:.1f} | 관절 검출 {pose:.1f} | 낙상 판단 {judge:.1f} | 화면·3D {view:.1f}"
-          f" | 영상 읽기·보내기 {ms.mean() - sr - pose - judge - view:.1f}")
-    print(f"관절 검출 안(ms): 전처리 {pre:.1f} | 모델 {net:.1f} | 후처리 {post:.1f} | 추적·나머지 {pose - pre - net - post:.1f}")
+    print(f"\n속도: 평균 {1000 / ms.mean():.1f} FPS | 한 프레임 평균 {ms.mean():.1f} ms, 느린 5% {np.percentile(ms, 95):.1f} ms")
+    print("구간(ms, 동시에 돌아감): " + " | ".join(f"{name} {part[k]:.1f}" for k, name in STAGES.items()))
+    print(f"관절 검출 안(ms): 전처리 {pre:.1f} | 모델 {net:.1f} | 후처리 {post:.1f} | 추적·나머지 {part['pose'] - pre - net - post:.1f}")
 
 
 def label(events):
