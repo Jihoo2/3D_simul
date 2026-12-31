@@ -10,7 +10,7 @@ import cv2
 import torch
 from ultralytics import YOLO
 
-from apps.safety import db, metrics
+from apps.safety import db, metrics, zones
 from apps.safety.clips import ClipRecorder
 from apps.safety.config import DATA_DIR, SETTINGS
 from apps.safety.floor_watch import FloorWatch
@@ -277,6 +277,7 @@ class Worker:
             result = pose.track(big, imgsz=960, conf=0.25, persist=True, tracker=TRACKER, verbose=False)[0]
         k = frame.shape[1] / big.shape[1]
         found = [(pid, box * k, xy * k, conf) for pid, box, xy, conf in tracked_people(result.cpu())]   # GPU에서 한 번에 가져옴
+        found = zones.outside(found, self.label, frame.shape[1], frame.shape[0])
         return {"frame": frame, "no": frame_no, "big": big, "sr_name": sr_name, "found": found,
                 "sr": t1 - t0, "pose": time.perf_counter() - t1}
 
@@ -610,6 +611,7 @@ class Worker:
         motion_db("fall")   # 끊김 채우기용 합성 장면 미리 준비 (약 1초)
         cap = open_source(source_path(source["kind"], source["value"]))
         fps, height = self.source_fps(cap, source), cap.get(cv2.CAP_PROP_FRAME_HEIGHT)
+        self.label = source_label(source)            # 제외 구역을 찾는 이름
         self.clips, self.open_alarms, self.watch = ClipRecorder(fps), {}, FloorWatch()
         self.delayed, self.delay_n, self.last_live, self.sent = deque(), round(DELAY_SEC * fps), {}, 0
         self.sent_3d, self.yaw, self.yaw_off, self.fps = {}, {}, {}, fps

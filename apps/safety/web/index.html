@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>3D_simul 쓰러짐 모니터링</title>
-<link rel="stylesheet" href="style.css?v=1230">
+<link rel="stylesheet" href="style.css?v=1231">
 </head>
 <body>
 <header class="top">
@@ -28,12 +28,15 @@
     <div class="main-col">
       <div class="card">
         <div class="card-head"><b id="src-name">입력 없음</b><span class="grow"></span>
+          <button id="btn-zones" class="zone-btn">제외 구역</button>
           <span class="chip mono" id="chip-res">-</span><span class="chip mono" id="chip-fps">- fps</span></div>
         <div class="video-wrap">
           <img id="video" alt="분석 화면" hidden>
+          <div id="zones"></div>
           <div id="video-empty" class="empty">입력·설정 탭에서 입력을 고르고 분석을 시작하세요</div>
           <div id="banner" class="banner" role="alert" hidden><b id="banner-text"></b><span class="grow"></span><button id="banner-ack">확인</button></div>
         </div>
+        <p id="zone-hint" class="muted small pad" hidden></p>
       </div>
       <div class="tiles">
         <div class="tile"><span>처리 속도</span><b class="mono" id="t-fps">-</b></div>
@@ -95,7 +98,8 @@
 </main>
 <script type="importmap">{"imports": {"three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
   "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
-<script src="app.js?v=1230"></script>
-<script type="module" src="viewer.js?v=1230"></script>
+<script src="app.js?v=1231"></script>
+<script src="zones.js?v=1231"></script>
+<script type="module" src="viewer.js?v=1231"></script>
 </body>
 </html>

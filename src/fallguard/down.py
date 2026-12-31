@@ -5,7 +5,9 @@ import numpy as np
 
 CHECK_SEC, URGENT_SEC, LEAVE_SEC = 2.0, 10.0, 1.0
 MODE = "S"                                            # 서 있는 동안: old 계속 셈 / P 세지 않고 3초면 회복 / Q 세지 않고 1초면 회복 / S 똑바로 선 모습이 1초면 회복 (RESULTS 53)
-UP_SEC = {"old": 3.0, "P": 3.0, "Q": 1.0, "S": 3.0}
+# U·V (RESULTS 56): S와 같고, 몸이 또렷이 보인 프레임(관절 CLEAR개 이상)만 누운 근거로 쓴다. V는 또렷이 본 시간이 SURE_SEC도 안 되는 사람이 사라지면 잊는다
+UP_SEC = {"old": 3.0, "P": 3.0, "Q": 1.0, "S": 3.0, "U": 3.0, "V": 3.0}
+CLEAR, SURE_SEC, BLIND_SEC = 9, 1.0, 1.0              # 또렷이 보임 = GRU가 판단하는 기준과 같은 관절 수 / 사람으로 믿을 시간 / 사라졌다고 볼 시간
 TALL, TALL_SEC = 0.85, 1.0                            # S: 선 모양이고 키가 서 있을 때의 85% 이상이면 똑바로 선 것
 LYING_SHARE = 0.2                                     # 낮아진 동안 기울었거나 아주 낮은 프레임이 이 비율 이상이면 누운 근거
 LOW, VERY_LOW = 0.7, 0.5                              # 서 있을 때 세로 길이에 대한 비율
@@ -20,7 +22,8 @@ RULES = ("A", "D", "E")                               # A 키만 / D A에서 선
 
 
 def new_down():
-    return {"tall": [], "low": 0.0, "up": 0.0, "sent": None, "std": [], "tall_now": False, "tall_sec": 0.0, "seen": 0, "tilt": 0, "flat": 0}
+    return {"tall": [], "low": 0.0, "up": 0.0, "sent": None, "std": [], "tall_now": False, "tall_sec": 0.0, "seen": 0, "tilt": 0, "flat": 0,
+            "now": (False, False, False), "sure": 0.0, "blind": 0.0}
 
 
 def torso_upright(xy, mask):
@@ -83,11 +86,26 @@ def posture(d, xy, mask, now, rule=RULE):
         if rule == "H" and tall_shape(xy, mask):
             d["std"].append((now, size))
     d["tall_now"] = bool(state == "up" and ref is not None and size >= TALL * ref and tall_shape(xy, mask))
-    if state == "low":
-        d["seen"] += 1
-        d["tilt"] += not upright
-        d["flat"] += ref is not None and size <= VERY_LOW * ref
+    d["now"] = (bool(mask.sum() >= CLEAR), not upright, ref is not None and size <= VERY_LOW * ref)   # 이번 프레임: 또렷함, 기울음, 아주 낮음
     return state
+
+
+def count_evidence(d, state, dt, mode):
+    """누운 근거와 사람이 또렷이 보인 시간을 더한다. U·V는 또렷한 프레임만 근거로 쓴다."""
+    clear, tilted, flat = d["now"]
+    d["blind"] = 0.0 if state else d["blind"] + dt
+    if state and clear:
+        d["sure"] += dt
+    if state == "low" and (clear or mode not in "UV"):
+        d["seen"] += 1
+        d["tilt"] += tilted
+        d["flat"] += flat
+
+
+def forget_ghost(d):
+    """또렷이 본 적이 거의 없는데 사라짐 (유리창에 비친 것, 화면 끝에 스친 팔 등) → 세던 시간을 지운다."""
+    if d["sure"] < SURE_SEC and d["blind"] >= BLIND_SEC:
+        d.update(low=0.0, up=0.0, sent=None, seen=0, tilt=0, flat=0)
 
 
 def looks_lying(d):
@@ -97,16 +115,19 @@ def looks_lying(d):
 
 def step_down(d, state, dt, mode=MODE):
     """프레임마다 한 번. 새로 생긴 알림('floor' / 'check' / 'urgent' / 'up')이나 None. check 뒤에 누운 근거가 생기면 urgent로 올린다."""
+    count_evidence(d, state, dt, mode)
+    if mode == "V":
+        forget_ghost(d)
     d["tall_sec"] = d["tall_sec"] + dt if state == "up" and d["tall_now"] else 0.0
     if state is None and d["up"] >= LEAVE_SEC:
         state = "up"
     if state == "up":
         d["up"] += dt
-        if d["low"] and (d["up"] >= UP_SEC[mode] or mode == "S" and d["tall_sec"] >= TALL_SEC):
+        if d["low"] and (d["up"] >= UP_SEC[mode] or mode in "SUV" and d["tall_sec"] >= TALL_SEC):
             sent = d["sent"]
             d.update(low=0.0, up=0.0, sent=None, seen=0, tilt=0, flat=0)
             return "up" if sent else None
-        if mode in "PQ" or mode == "S" and d["tall_now"]:   # 서 있는 동안에는 시간을 세지도, 알리지도 않는다
+        if mode in "PQ" or mode in "SUV" and d["tall_now"]:   # 서 있는 동안에는 시간을 세지도, 알리지도 않는다
             return None
     elif state == "low":
         d["up"] = 0.0

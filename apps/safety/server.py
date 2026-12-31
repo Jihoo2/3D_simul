@@ -10,12 +10,12 @@ from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from apps.safety import db
+from apps.safety import db, zones
 from datetime import datetime
 
 from apps.safety.clips import clean_old_clips
 from apps.safety.config import CLIP_DIR, FP_REASONS, SETTINGS, SOURCE_KINDS, SR_MODES, ensure_dirs
-from apps.safety.sources import probe, save_upload
+from apps.safety.sources import probe, save_upload, source_label
 from apps.safety.worker import Worker
 
 LIVE_HTML = Path(__file__).with_name("live.html")
@@ -31,6 +31,10 @@ class Source(BaseModel):
 
 class Settings(BaseModel):
     sr_mode: str
+
+
+class Zones(BaseModel):
+    zones: list[list[float]]
 
 
 class Ack(BaseModel):
@@ -94,6 +98,24 @@ def put_settings(s: Settings):
         raise HTTPException(400, f"sr_mode는 {sorted(SR_MODES)} 중 하나")
     SETTINGS["sr_mode"] = s.sr_mode
     return SETTINGS
+
+
+@app.get("/api/zones")
+def get_zones():
+    """지금 고른 입력의 제외 구역 (비율 0~1)."""
+    return {"zones": zones.load(source_label(SETTINGS["source"])) if SETTINGS["source"] else []}
+
+
+@app.put("/api/zones")
+def put_zones(z: Zones):
+    if not SETTINGS["source"]:
+        raise HTTPException(400, "먼저 입력을 선택하세요")
+    try:
+        zones.check(z.zones)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    zones.save(source_label(SETTINGS["source"]), z.zones)
+    return z
 
 
 @app.get("/api/alarms")
