@@ -10,7 +10,7 @@ from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from apps.safety import db, zones
+from apps.safety import alert, db, zones
 from datetime import datetime
 
 from apps.safety.clips import clean_old_clips
@@ -121,6 +121,12 @@ def put_zones(z: Zones):
 @app.get("/api/alarms")
 def alarms(level: str | None = None, source: str | None = None, verdict: str | None = None):
     return db.list_alarms(level, source, verdict)
+
+
+@app.get("/api/alert")
+def get_alert():
+    """지금 알릴 것 하나 (라즈베리 파이 경보 화면용): urgent / fall / floor / recovered / ok / trouble / off"""
+    return alert.current(worker.status)
 
 
 @app.get("/api/stats")

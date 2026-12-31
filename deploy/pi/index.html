@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>낙상 경보</title>
+<style>
+body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3vh;text-align:center;
+  font-family:system-ui,"Noto Sans KR",sans-serif;color:#fff;background:#4B5563}
+h1{margin:0;font-size:clamp(36px,9vw,140px);line-height:1.15}
+p{margin:0;font-size:clamp(18px,3vw,44px);opacity:.9}
+button{position:fixed;right:16px;bottom:16px;min-height:44px;padding:0 18px;border:1px solid #fff;border-radius:8px;background:transparent;color:#fff;font-size:16px;cursor:pointer}
+.urgent,.fall{background:#B91C1C;animation:blink 1s infinite}.floor{background:#B45309}.recovered,.ok{background:#166534}
+.trouble,.off,.lost{background:#4B5563}
+@keyframes blink{50%{background:#5F0F0F}}
+@media (prefers-reduced-motion:reduce){.urgent,.fall{animation:none}}
+</style>
+</head>
+<body>
+<h1 id="title" role="alert">연결 중</h1><p id="detail"></p><button id="sound">소리 켜기</button>
+<script>
+const $ = (id) => document.getElementById(id);
+let audio = null, level = "";
+function beep() {
+  if (!audio) return;
+  const o = audio.createOscillator();
+  o.frequency.value = 880; o.connect(audio.destination); o.start(); o.stop(audio.currentTime + 0.4);
+}
+function show(s) {
+  level = s.level;
+  document.body.className = s.level;
+  $("title").textContent = s.title;
+  $("detail").textContent = s.detail;
+}
+async function poll() {
+  try { show(await (await fetch("/state", { signal: AbortSignal.timeout(3000) })).json()); }
+  catch (e) { show({ level: "lost", title: "확인 불가 · 라즈베리 파이 연결 끊김", detail: "" }); }
+}
+$("sound").onclick = () => { audio = new AudioContext(); $("sound").hidden = true; beep(); };   // 브라우저는 한 번 눌러야 소리를 허락한다
+setInterval(poll, 1000);
+setInterval(() => ["urgent", "fall"].includes(level) && beep(), 1500);
+poll();
+</script>
+</body>
+</html>

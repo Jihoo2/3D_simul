@@ -1,0 +1,16 @@
+# 전원을 켜면 경보 화면을 자동으로 시작한다. __USER__는 설치할 때 바꾼다 (docs/PI.md)
+[Unit]
+Description=Fall alert screen
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=__USER__
+WorkingDirectory=/home/__USER__/fallalert
+Environment=JETSON=http://192.168.40.217:8100
+ExecStart=/usr/bin/python3 -u fallalert.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
