@@ -19,7 +19,7 @@ def hottest():
     for zone in Path("/sys/class/thermal").glob("thermal_zone*"):
         try:
             temps.append((int((zone / "temp").read_text()) / 1000, (zone / "type").read_text().strip()))
-        except (OSError, ValueError):          # 꺼진 부품은 읽을 수 없음
+        except (OSError, ValueError, TypeError):          # 꺼진 부품은 읽을 수 없음
             continue
     return max(temps, default=(0.0, "-"))
 
