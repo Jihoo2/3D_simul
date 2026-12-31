@@ -1,6 +1,7 @@
 """백그라운드 분석: 입력을 열어 한 프레임씩 검출·추적·판단하고, 최신 화면과 경보를 내놓는다.
 데모(scripts/demo_multi.py)·앱 평가(scripts/eval_app.py)와 같은 엔진·판단 함수를 쓴다."""
 import os
+import sys
 import threading
 import time
 from datetime import datetime
@@ -16,7 +17,7 @@ from apps.safety.config import DATA_DIR, SETTINGS
 from apps.safety.floor_watch import FloorWatch
 from apps.safety.pipeline import ahead
 from apps.safety.sources import source_label, source_path
-from apps.safety.stream import entering_cut, frame_message, person_info, to_send_size
+from apps.safety.stream import entering_cut, frame_message, person_info, shrink, to_send_size
 from fallguard.alarm import flush_alarm
 from fallguard.classify import WEIGHTS
 from fallguard.draw import draw_banner, draw_label, draw_person
@@ -30,6 +31,8 @@ from sim3d.track import TRACKER, forget_old, get_person
 from sim3d.video_io import open_source
 
 RECONNECT_SEC = 3.0
+SWITCH_MS = float(os.environ.get("SWITCH_MS", "5"))   # 실험(RESULTS 54): 파이썬이 스레드를 바꿔 주는 간격. 5 = 파이썬 기본값
+JUDGE = os.environ.get("JUDGE", "auto")               # 실험(RESULTS 54): 작은 모델(GRU·3D)을 돌릴 곳. auto = GPU가 있으면 GPU / cpu
 
 
 @lru_cache(maxsize=None)
@@ -228,7 +231,7 @@ class Worker:
         return open_source(source_path(source["kind"], source["value"]))
 
     def read_frames(self, cap, source):
-        """[1단계] 영상 읽기. (프레임, 걸린 시간)을 낸다. 카메라가 끊기면 다시 연결한다."""
+        """[1단계] 영상 읽기 + 화면·검출용 크기로 줄이기. (원본, 줄인 것, 걸린 시간)을 낸다. 카메라가 끊기면 다시 연결한다."""
         try:
             while not self.stop_flag.is_set():
                 t0 = time.perf_counter()
@@ -236,7 +239,8 @@ class Worker:
                 if ok:
                     self.status["error"] = None
                     metrics.set_source_up(True)
-                    yield frame, time.perf_counter() - t0
+                    small = shrink(frame)
+                    yield frame, small, time.perf_counter() - t0
                 elif source["kind"] == "file":
                     return
                 else:
@@ -244,12 +248,12 @@ class Worker:
         finally:
             cap.release()
 
-    def detect(self, frame, frame_no, pose, device):
+    def detect(self, frame, small, frame_no, pose, device):
         """고해상도 변환(켜졌을 때) + 관절 검출·추적. 좌표는 원본 프레임 기준."""
         t0 = time.perf_counter()
         sr_name = resolve_sr(SETTINGS["sr_mode"], frame.shape[0])
         sr = cached_sr(sr_name, device) if sr_name else None
-        big = upscale_frame(sr, frame, frame_no) if sr else frame
+        big = upscale_frame(sr, frame, frame_no) if sr else small
         t1 = time.perf_counter()
         with self.pose_lock:
             result = pose.track(big, imgsz=960, conf=0.25, persist=True, tracker=TRACKER, verbose=False)[0]
@@ -260,8 +264,8 @@ class Worker:
 
     def detect_all(self, frames, pose, device):
         """[2단계] 프레임마다 관절 검출."""
-        for frame_no, (frame, read) in enumerate(frames):
-            yield {**self.detect(frame, frame_no, pose, device), "read": read}
+        for frame_no, (frame, small, read) in enumerate(frames):
+            yield {**self.detect(frame, small, frame_no, pose, device), "read": read}
 
     def rescue(self, shot, people, fps, pose):
         """회전 재검출 (저해상도에서만): 넘어지던 사람을 놓쳤으면 영상을 돌려 다시 찾는다."""
@@ -583,7 +587,11 @@ class Worker:
     def run(self, source):
         """영상 읽기 → 관절 검출 → 판단·그리기 → 보내기. 앞 세 단계는 각자 스레드에서 미리 해 둔다."""
         device = "cuda" if torch.cuda.is_available() else "cpu"
-        pose, model, lifter = YOLO(POSE), load_model(WEIGHTS, device), load_lifter(LIFT_WEIGHTS, device)
+        judge_on = "cpu" if JUDGE == "cpu" else device
+        if JUDGE == "cpu":
+            torch.set_num_threads(1)                      # 아주 작은 모델이라 여러 스레드로 나누면 오히려 느림
+        sys.setswitchinterval(SWITCH_MS / 1000)
+        pose, model, lifter = YOLO(POSE), load_model(WEIGHTS, judge_on), load_lifter(LIFT_WEIGHTS, judge_on)
         motion_db("fall")   # 끊김 채우기용 합성 장면 미리 준비 (약 1초)
         cap = open_source(source_path(source["kind"], source["value"]))
         fps, height = cap.get(cv2.CAP_PROP_FPS) or 30, cap.get(cv2.CAP_PROP_FRAME_HEIGHT)
@@ -595,7 +603,7 @@ class Worker:
         shots = self.detect_all(ahead(self.read_frames(cap, source)), pose, device)
         if not rotate_on(resolve_sr(SETTINGS["sr_mode"], height)):   # 저해상도는 판단 결과를 보고 다시 검출하므로 미리 하지 않는다
             shots = ahead(shots)
-        self.send_all(ahead(self.judge_all(shots, fps, pose, model, lifter, device, source)), fps, source["kind"] == "file")
+        self.send_all(ahead(self.judge_all(shots, fps, pose, model, lifter, judge_on, source)), fps, source["kind"] == "file")
         self.clips.finish()
         metrics.set_source_up(False)
 

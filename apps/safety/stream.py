@@ -9,6 +9,12 @@ SEND_WIDTH = 960
 JPEG_QUALITY = 80
 
 
+def shrink(frame):
+    """폭이 SEND_WIDTH보다 크면 줄인다. YOLO가 안에서 줄이는 방법(INTER_LINEAR)과 같아 검출 입력이 그대로고, 검출과 화면이 한 번 줄인 것을 같이 쓴다."""
+    h, w = frame.shape[:2]
+    return frame if w <= SEND_WIDTH else cv2.resize(frame, (SEND_WIDTH, round(h * SEND_WIDTH / w)), interpolation=cv2.INTER_LINEAR)
+
+
 def to_send_size(frame):
     s = SEND_WIDTH / frame.shape[1]
     interp = cv2.INTER_AREA if s < 1 else cv2.INTER_LINEAR
