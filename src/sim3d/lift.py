@@ -50,8 +50,8 @@ def load_lifter(path, device):
 def lift(model, xy, mask, device):
     x = torch.from_numpy(lift_features(xy, mask))[None].to(device)
     with torch.no_grad():
-        joints, height = split_output(model(x)[0])
-    return joints.cpu().numpy(), float(height)
+        joints, height = split_output(model(x)[0].cpu())   # GPU에서 한 번에 가져옴
+    return joints.numpy(), float(height)
 
 
 from sim3d import paths  # noqa: E402

@@ -1,7 +1,6 @@
 """백그라운드 분석: 입력을 열어 한 프레임씩 검출·추적·판단하고, 최신 화면과 경보를 내놓는다.
 데모(scripts/demo_multi.py)·앱 평가(scripts/eval_app.py)와 같은 엔진·판단 함수를 쓴다."""
 import os
-import sys
 import threading
 import time
 from datetime import datetime
@@ -31,8 +30,7 @@ from sim3d.track import TRACKER, forget_old, get_person
 from sim3d.video_io import open_source
 
 RECONNECT_SEC = 3.0
-SWITCH_MS = float(os.environ.get("SWITCH_MS", "5"))   # 실험(RESULTS 54): 파이썬이 스레드를 바꿔 주는 간격. 5 = 파이썬 기본값
-JUDGE = os.environ.get("JUDGE", "auto")               # 실험(RESULTS 54): 작은 모델(GRU·3D)을 돌릴 곳. auto = GPU가 있으면 GPU / cpu
+OWN_STREAM = os.environ.get("OWN_STREAM", "0") == "1"   # 실험(RESULTS 54): 작은 모델(GRU·3D)이 YOLO 뒤에 줄 서지 않게 GPU 줄을 따로 쓴다
 
 
 @lru_cache(maxsize=None)
@@ -258,7 +256,7 @@ class Worker:
         with self.pose_lock:
             result = pose.track(big, imgsz=960, conf=0.25, persist=True, tracker=TRACKER, verbose=False)[0]
         k = frame.shape[1] / big.shape[1]
-        found = [(pid, box * k, xy * k, conf) for pid, box, xy, conf in tracked_people(result)]
+        found = [(pid, box * k, xy * k, conf) for pid, box, xy, conf in tracked_people(result.cpu())]   # GPU에서 한 번에 가져옴
         return {"frame": frame, "no": frame_no, "big": big, "sr_name": sr_name, "found": found,
                 "sr": t1 - t0, "pose": time.perf_counter() - t1}
 
@@ -333,10 +331,11 @@ class Worker:
 
     def judge_all(self, shots, fps, pose, model, lifter, device, source):
         """[3단계] 판단·경보·그리기. (화면, 사람 정보, 변환 이름, 검출 시간, 판단·그리기 시간)을 낸다."""
-        people = {}
+        people, stream = {}, torch.cuda.Stream() if OWN_STREAM and device == "cuda" else None
         for shot in shots:
             t0 = time.perf_counter()
-            img, infos = self.process(shot, fps, pose, model, lifter, device, people, source)
+            with torch.cuda.stream(stream):              # None이면 아무 일도 하지 않음
+                img, infos = self.process(shot, fps, pose, model, lifter, device, people, source)
             self.status["frames"] = shot["no"] + 1
             yield img, infos, shot["sr_name"], shot["sr"] + shot["pose"], time.perf_counter() - t0
         self.flush(people, fps, source)
@@ -587,11 +586,7 @@ class Worker:
     def run(self, source):
         """영상 읽기 → 관절 검출 → 판단·그리기 → 보내기. 앞 세 단계는 각자 스레드에서 미리 해 둔다."""
         device = "cuda" if torch.cuda.is_available() else "cpu"
-        judge_on = "cpu" if JUDGE == "cpu" else device
-        if JUDGE == "cpu":
-            torch.set_num_threads(1)                      # 아주 작은 모델이라 여러 스레드로 나누면 오히려 느림
-        sys.setswitchinterval(SWITCH_MS / 1000)
-        pose, model, lifter = YOLO(POSE), load_model(WEIGHTS, judge_on), load_lifter(LIFT_WEIGHTS, judge_on)
+        pose, model, lifter = YOLO(POSE), load_model(WEIGHTS, device), load_lifter(LIFT_WEIGHTS, device)
         motion_db("fall")   # 끊김 채우기용 합성 장면 미리 준비 (약 1초)
         cap = open_source(source_path(source["kind"], source["value"]))
         fps, height = cap.get(cv2.CAP_PROP_FPS) or 30, cap.get(cv2.CAP_PROP_FRAME_HEIGHT)
@@ -603,7 +598,7 @@ class Worker:
         shots = self.detect_all(ahead(self.read_frames(cap, source)), pose, device)
         if not rotate_on(resolve_sr(SETTINGS["sr_mode"], height)):   # 저해상도는 판단 결과를 보고 다시 검출하므로 미리 하지 않는다
             shots = ahead(shots)
-        self.send_all(ahead(self.judge_all(shots, fps, pose, model, lifter, judge_on, source)), fps, source["kind"] == "file")
+        self.send_all(ahead(self.judge_all(shots, fps, pose, model, lifter, device, source)), fps, source["kind"] == "file")
         self.clips.finish()
         metrics.set_source_up(False)
 
