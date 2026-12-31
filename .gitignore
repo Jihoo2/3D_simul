@@ -13,3 +13,5 @@ __pycache__/*:Zone.Identifier
 __pycache__/
 /runs/
 monitoring/.env
+*.onnx
+*.engine
