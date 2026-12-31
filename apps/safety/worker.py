@@ -30,7 +30,6 @@ from sim3d.track import TRACKER, forget_old, get_person
 from sim3d.video_io import open_source
 
 RECONNECT_SEC = 3.0
-OWN_STREAM = os.environ.get("OWN_STREAM", "0") == "1"   # 실험(RESULTS 54): 작은 모델(GRU·3D)이 YOLO 뒤에 줄 서지 않게 GPU 줄을 따로 쓴다
 
 
 @lru_cache(maxsize=None)
@@ -331,7 +330,7 @@ class Worker:
 
     def judge_all(self, shots, fps, pose, model, lifter, device, source):
         """[3단계] 판단·경보·그리기. (화면, 사람 정보, 변환 이름, 검출 시간, 판단·그리기 시간)을 낸다."""
-        people, stream = {}, torch.cuda.Stream() if OWN_STREAM and device == "cuda" else None
+        people, stream = {}, torch.cuda.Stream() if device == "cuda" else None   # 작은 모델이 YOLO 뒤에 줄 서지 않게 GPU 줄을 따로 씀 (RESULTS 54)
         for shot in shots:
             t0 = time.perf_counter()
             with torch.cuda.stream(stream):              # None이면 아무 일도 하지 않음
