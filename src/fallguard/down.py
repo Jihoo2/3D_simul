@@ -4,7 +4,7 @@
 import numpy as np
 
 CHECK_SEC, URGENT_SEC, LEAVE_SEC = 2.0, 10.0, 1.0
-MODE = "S"                                            # 서 있는 동안: old 계속 셈 / P 세지 않고 3초면 회복 / Q 세지 않고 1초면 회복 / S 똑바로 선 모습이 1초면 회복 (RESULTS 53)
+MODE = "V"                                            # 서 있는 동안: old 계속 셈 / P 세지 않고 3초면 회복 / Q 세지 않고 1초면 회복 / S 똑바로 선 모습이 1초면 회복 (RESULTS 53) / V 지금 (RESULTS 56)
 # U·V (RESULTS 56): S와 같고, 몸이 또렷이 보인 프레임(관절 CLEAR개 이상)만 누운 근거로 쓴다. V는 또렷이 본 시간이 SURE_SEC도 안 되는 사람이 사라지면 잊는다
 UP_SEC = {"old": 3.0, "P": 3.0, "Q": 1.0, "S": 3.0, "U": 3.0, "V": 3.0}
 CLEAR, SURE_SEC, BLIND_SEC = 9, 1.0, 1.0              # 또렷이 보임 = GRU가 판단하는 기준과 같은 관절 수 / 사람으로 믿을 시간 / 사라졌다고 볼 시간
