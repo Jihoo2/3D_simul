@@ -27,9 +27,11 @@ from sim3d.enhance import load_sr, resolve_sr, upscale_frame
 from sim3d.lift import LIFT_WEIGHTS, lift_person, load_lifter
 from sim3d.pose import KPT_CONF, POSE, tracked_people
 from sim3d.track import TRACKER, forget_old, get_person
-from sim3d.video_io import open_source
+from sim3d.video_io import open_source, real_fps
 
 RECONNECT_SEC = 3.0
+FPS_RANGE = (5.0, 60.0)   # 카메라 속도로 믿을 범위
+SLOW, SLOW_SEC = 0.8, 5.0   # 실제 속도가 시작할 때의 80% 아래로 SLOW_SEC 동안 떨어지면 화면에 알린다
 
 
 @lru_cache(maxsize=None)
@@ -229,21 +231,40 @@ class Worker:
 
     def read_frames(self, cap, source):
         """[1단계] 영상 읽기 + 화면·검출용 크기로 줄이기. (원본, 줄인 것, 걸린 시간)을 낸다. 카메라가 끊기면 다시 연결한다."""
+        marks = deque()                                 # 최근 SLOW_SEC 동안 프레임이 들어온 시각
         try:
             while not self.stop_flag.is_set():
                 t0 = time.perf_counter()
                 ok, frame = cap.read()
                 if ok:
-                    self.status["error"] = None
+                    self.status["error"] = self.slow_message(marks, t0) if source["kind"] != "file" else None
                     metrics.set_source_up(True)
                     small = shrink(frame)
                     yield frame, small, time.perf_counter() - t0
                 elif source["kind"] == "file":
                     return
                 else:
+                    marks.clear()
                     cap = self.reconnect(cap, source)
         finally:
             cap.release()
+
+    def slow_message(self, marks, now):
+        """1초 창의 시간이 어긋날 만큼 느려졌으면 알림 문구를 준다 (어두워져 카메라가 느려졌거나 사람이 많아 처리가 밀릴 때)."""
+        marks.append(now)
+        while now - marks[0] > SLOW_SEC:
+            marks.popleft()
+        span = now - marks[0]
+        if span < SLOW_SEC * 0.9:
+            return None
+        rate = (len(marks) - 1) / span
+        return f"속도 저하: {self.fps:.0f} → {rate:.0f}fps (판단이 부정확할 수 있어요)" if rate < SLOW * self.fps else None
+
+    def source_fps(self, cap, source):
+        """파일은 적힌 값, 카메라는 직접 잰 값 (판단이 1초 동안의 움직임을 보므로 실제 속도와 맞아야 함)."""
+        said = cap.get(cv2.CAP_PROP_FPS) or 30
+        real = real_fps(cap) if source["kind"] != "file" else None
+        return min(max(real, FPS_RANGE[0]), FPS_RANGE[1]) if real else said
 
     def detect(self, frame, small, frame_no, pose, device):
         """고해상도 변환(켜졌을 때) + 관절 검출·추적. 좌표는 원본 프레임 기준."""
@@ -588,7 +609,7 @@ class Worker:
         pose, model, lifter = YOLO(POSE), load_model(WEIGHTS, device), load_lifter(LIFT_WEIGHTS, device)
         motion_db("fall")   # 끊김 채우기용 합성 장면 미리 준비 (약 1초)
         cap = open_source(source_path(source["kind"], source["value"]))
-        fps, height = cap.get(cv2.CAP_PROP_FPS) or 30, cap.get(cv2.CAP_PROP_FRAME_HEIGHT)
+        fps, height = self.source_fps(cap, source), cap.get(cv2.CAP_PROP_FRAME_HEIGHT)
         self.clips, self.open_alarms, self.watch = ClipRecorder(fps), {}, FloorWatch()
         self.delayed, self.delay_n, self.last_live, self.sent = deque(), round(DELAY_SEC * fps), {}, 0
         self.sent_3d, self.yaw, self.yaw_off, self.fps = {}, {}, {}, fps
