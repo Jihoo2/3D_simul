@@ -1,0 +1,20 @@
+# 전원을 켜면 앱을 자동으로 시작한다 (설치: docs/JETSON.md)
+[Unit]
+Description=3D_simul fall alarm app
+Wants=network-online.target
+After=network-online.target nvpmodel.service
+
+[Service]
+User=jihoo
+WorkingDirectory=/home/jihoo/fall/3D_simul
+Environment=PYTHONPATH=src:. POSE=yolo11s-pose.engine YOLO_AUTOINSTALL=false PYTHONUNBUFFERED=1
+# 클럭 고정은 재부팅하면 풀리므로 시작할 때마다 관리자 권한(+)으로 다시 건다
+ExecStartPre=+/usr/bin/jetson_clocks
+ExecStart=/home/jihoo/fall/venv/bin/python -m uvicorn apps.safety.server:app --host 0.0.0.0 --port 8100
+Restart=always
+RestartSec=3
+KillSignal=SIGINT
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target
